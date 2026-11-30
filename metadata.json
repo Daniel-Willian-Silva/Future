@@ -1,0 +1,6 @@
+{
+  "name": "FUTURE",
+  "description": "Plataforma educacional digital FUTURE com cursos em Informática, Administração, Recursos Humanos e Logística, compras, assinaturas, avaliações e certificados.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

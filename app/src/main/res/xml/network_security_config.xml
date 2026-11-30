@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Bloqueia qualquer tráfego HTTP em texto claro em todo o aplicativo e confia apenas em CAs do sistema -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- Certificate Pinning real para api.asaas.com e api-sandbox.asaas.com (extraído via openssl s_client) -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">asaas.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+        <pin-set expiration="2028-12-31">
+            <!-- Certificado folha *.asaas.com -->
+            <pin digest="SHA-256">RP/LV1BUZ/hpXww7h0/XD3OSzV7bPLGY22Ofyph0mc4=</pin>
+            <!-- Intermediário Amazon RSA 2048 M01 (sobrevive à rotação do certificado folha) -->
+            <pin digest="SHA-256">DxH4tt40L+eduF6szpY6TONlxhZhBd+pJ9wbHlQ2fuw=</pin>
+            <!-- Raiz de backup Amazon Root CA 1 -->
+            <pin digest="SHA-256">++MBgDH5WGvL9Bcn5Be30cRcL0f5O+NyoXuWtQdX1aI=</pin>
+        </pin-set>
+    </domain-config>
+</network-security-config>

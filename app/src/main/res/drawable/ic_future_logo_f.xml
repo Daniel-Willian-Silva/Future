@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="128dp"
+    android:height="128dp"
+    android:viewportWidth="128"
+    android:viewportHeight="128">
+    <!-- Top chamfered bar of the FUTURE 'F' emblem -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M4,6 L124,6 L110,34 L4,34 Z" />
+    <!-- Lower stem & crossbar with top-left rounded corner matching Image 1 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M15,50 L90,50 L90,77 L33,77 L33,122 L4,122 L4,61 Q4,50 15,50 Z" />
+</vector>

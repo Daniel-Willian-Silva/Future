@@ -1,0 +1,622 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Authorized administrator marker document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "grantedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "AdminEmailMarker": {
+      "title": "AdminEmailMarker",
+      "description": "Authorized administrator email marker keyed by lowercase verified email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "grantedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Student or guardian profile with LGPD and minor protection metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "birthDate": { "type": "string" },
+        "ageYears": { "type": "integer" },
+        "minorAccount": { "type": "boolean" },
+        "guardianName": { "type": "string" },
+        "guardianEmail": { "type": "string" },
+        "guardianConsentAccepted": { "type": "boolean" },
+        "termsAccepted": { "type": "boolean" },
+        "privacyAccepted": { "type": "boolean" },
+        "notificationsEnabled": { "type": "boolean" },
+        "promoNotificationsEnabled": { "type": "boolean" },
+        "themePreference": { "type": "string", "enum": ["DARK", "LIGHT"] },
+        "certificateFullName": { "type": "string" },
+        "certificateNameConfirmed": { "type": "boolean" },
+        "certificateNameConfirmedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "email", "birthDate", "ageYears", "minorAccount", "guardianConsentAccepted", "termsAccepted", "privacyAccepted", "notificationsEnabled", "promoNotificationsEnabled", "createdAt", "updatedAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Educational course offered across Informática, Administração, Recursos Humanos, and Logística.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["INFORMATICA", "ADMINISTRACAO", "RECURSOS_HUMANOS", "LOGISTICA"] },
+        "subcategory": { "type": "string" },
+        "objectives": { "type": "array" },
+        "syllabus": { "type": "array" },
+        "workloadHours": { "type": "integer" },
+        "difficulty": { "type": "string", "enum": ["INICIANTE", "INTERMEDIARIO", "AVANCADO"] },
+        "targetAudience": { "type": "string" },
+        "prerequisites": { "type": "string" },
+        "priceCents": { "type": "integer" },
+        "promoPriceCents": { "type": "integer" },
+        "includedInSubscription": { "type": "boolean" },
+        "instructorName": { "type": "string" },
+        "moduleCount": { "type": "integer" },
+        "lessonCount": { "type": "integer" },
+        "minPassingScore": { "type": "integer" },
+        "featured": { "type": "boolean" },
+        "popular": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "coverKey": { "type": "string" },
+        "coverImageUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subtitle", "description", "category", "subcategory", "workloadHours", "difficulty", "targetAudience", "prerequisites", "priceCents", "includedInSubscription", "instructorName", "moduleCount", "lessonCount", "minPassingScore", "featured", "popular", "published", "coverKey", "createdAt", "updatedAt"]
+    },
+    "LessonContent": {
+      "title": "LessonContent",
+      "description": "Protected lesson body and study materials gated by enrollment or active subscription.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "moduleOrder": { "type": "integer" },
+        "moduleTitle": { "type": "string" },
+        "lessonOrder": { "type": "integer" },
+        "title": { "type": "string" },
+        "contentType": { "type": "string", "enum": ["VIDEO", "TEXT", "PDF", "IMAGE", "EXERCISE"] },
+        "durationMinutes": { "type": "integer" },
+        "bodyText": { "type": "string" },
+        "studyGuideText": { "type": "string" },
+        "videoUrl": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "materialUrl": { "type": "string" },
+        "preview": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "moduleOrder", "moduleTitle", "lessonOrder", "title", "contentType", "durationMinutes", "bodyText", "preview", "createdAt", "updatedAt"]
+    },
+    "LessonMediaMeta": {
+      "title": "LessonMediaMeta",
+      "description": "Metadata for device-uploaded lesson video or PDF stored as Firestore binary chunks.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "lessonId": { "type": "string" },
+        "mediaId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["VIDEO", "PDF"] },
+        "mimeType": { "type": "string" },
+        "fileName": { "type": "string" },
+        "byteSize": { "type": "integer" },
+        "chunkCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "lessonId", "mediaId", "kind", "mimeType", "fileName", "byteSize", "chunkCount", "createdAt"]
+    },
+    "LessonMediaChunk": {
+      "title": "LessonMediaChunk",
+      "description": "Binary 512KB chunk belonging to a LessonMediaMeta document.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "lessonId": { "type": "string" },
+        "mediaId": { "type": "string" },
+        "chunkIndex": { "type": "integer" },
+        "data": { "type": "string", "format": "byte" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "lessonId", "mediaId", "chunkIndex", "data", "createdAt"]
+    },
+    "Assessment": {
+      "title": "Assessment",
+      "description": "Configurable course assessment supporting objective and essay questions.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "title": { "type": "string" },
+        "instructions": { "type": "string" },
+        "passingScore": { "type": "integer" },
+        "maxScore": { "type": "integer" },
+        "timeLimitMinutes": { "type": "integer" },
+        "maxAttempts": { "type": "integer" },
+        "allowEssay": { "type": "boolean" },
+        "essayPrompt": { "type": "string" },
+        "questions": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "title", "passingScore", "maxScore", "timeLimitMinutes", "maxAttempts", "allowEssay", "questions", "createdAt", "updatedAt"]
+    },
+    "FeedPost": {
+      "title": "FeedPost",
+      "description": "Editorial feed card displayed on the FUTURE Home screen with likes and comments.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "imageKey": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "courseId": { "type": "string" },
+        "likesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "displayOrder": { "type": "integer" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subtitle", "imageKey", "likesCount", "commentsCount", "displayOrder", "published", "createdAt", "updatedAt"]
+    },
+    "FeedComment": {
+      "title": "FeedComment",
+      "description": "Moderated user comment on an editorial feed post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "userId", "authorName", "text", "createdAt"]
+    },
+    "LikedPost": {
+      "title": "LikedPost",
+      "description": "Tracks which feed posts a user liked.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "postId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "postId", "createdAt"]
+    },
+    "SubscriptionPlan": {
+      "title": "SubscriptionPlan",
+      "description": "Configurable recurring subscription tier.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "billingCycle": { "type": "string", "enum": ["MONTHLY", "ANNUAL"] },
+        "priceCents": { "type": "integer" },
+        "benefits": { "type": "array" },
+        "maxCourses": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "billingCycle", "priceCents", "benefits", "maxCourses", "active", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Commercial purchase order for PIX, Credit Card, or Boleto.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "courseIds": { "type": "array" },
+        "courseTitles": { "type": "array" },
+        "totalCents": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["PIX", "CREDIT_CARD", "BOLETO"] },
+        "status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "OVERDUE", "REFUNDED", "CANCELLED"] },
+        "gatewayCustomerId": { "type": "string" },
+        "gatewayPaymentId": { "type": "string" },
+        "pixPayload": { "type": "string" },
+        "pixEncodedImage": { "type": "string" },
+        "boletoUrl": { "type": "string" },
+        "boletoIdentificationField": { "type": "string" },
+        "cardLast4": { "type": "string" },
+        "guardianAuthorized": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "courseIds", "courseTitles", "totalCents", "paymentMethod", "status", "guardianAuthorized", "createdAt", "updatedAt"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "User recurring subscription record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "planId": { "type": "string" },
+        "planName": { "type": "string" },
+        "billingCycle": { "type": "string", "enum": ["MONTHLY", "ANNUAL"] },
+        "priceCents": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["PIX", "CREDIT_CARD", "BOLETO"] },
+        "status": { "type": "string", "enum": ["PENDING", "ACTIVE", "OVERDUE", "CANCELLED", "EXPIRED"] },
+        "gatewayPaymentId": { "type": "string" },
+        "boletoUrl": { "type": "string" },
+        "boletoIdentificationField": { "type": "string" },
+        "pixPayload": { "type": "string" },
+        "expiresAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "planId", "planName", "billingCycle", "priceCents", "paymentMethod", "status", "expiresAtMillis", "createdAt", "updatedAt"]
+    },
+    "Enrollment": {
+      "title": "Enrollment",
+      "description": "Active student course enrollment unlocked by confirmed purchase, subscription, or admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "courseId": { "type": "string" },
+        "courseTitle": { "type": "string" },
+        "courseCategory": { "type": "string" },
+        "sourceType": { "type": "string", "enum": ["PURCHASE", "SUBSCRIPTION", "ADMIN_GRANT"] },
+        "orderId": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "REVOKED"] },
+        "progressPercent": { "type": "integer" },
+        "certificateProgressPercent": { "type": "integer" },
+        "attendedLessonsCount": { "type": "integer" },
+        "lastLessonId": { "type": "string" },
+        "completedLessonsCount": { "type": "integer" },
+        "totalLessonsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "courseId", "courseTitle", "courseCategory", "sourceType", "status", "progressPercent", "completedLessonsCount", "totalLessonsCount", "createdAt", "updatedAt"]
+    },
+    "LessonProgress": {
+      "title": "LessonProgress",
+      "description": "Tracks automatic lesson completion and resume position.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "courseId": { "type": "string" },
+        "lessonId": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "lastPositionSeconds": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "courseId", "lessonId", "completed", "lastPositionSeconds", "createdAt", "updatedAt"]
+    },
+    "LessonAttendance": {
+      "title": "LessonAttendance",
+      "description": "Foreground-verified lesson attendance duration (>3600s -> PRESENT, <=3600s -> ABSENT).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "courseId": { "type": "string" },
+        "lessonId": { "type": "string" },
+        "lessonTitle": { "type": "string" },
+        "attendedSeconds": { "type": "integer" },
+        "attendanceStatus": { "type": "string", "enum": ["ABSENT", "PRESENT"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "courseId", "lessonId", "lessonTitle", "attendedSeconds", "attendanceStatus", "createdAt", "updatedAt"]
+    },
+    "StudyNote": {
+      "title": "StudyNote",
+      "description": "Student color-coded study note synchronized across devices.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "tag": { "type": "string" },
+        "accentColorKey": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "content", "tag", "accentColorKey", "pinned", "createdAt", "updatedAt"]
+    },
+    "StudyTask": {
+      "title": "StudyTask",
+      "description": "Student study task and interactive checklist.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"] },
+        "accentColorKey": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "checklist": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "description", "priority", "accentColorKey", "completed", "checklist", "createdAt", "updatedAt"]
+    },
+    "AssessmentAttempt": {
+      "title": "AssessmentAttempt",
+      "description": "Student assessment submission with objective score and optional essay review.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "courseId": { "type": "string" },
+        "assessmentId": { "type": "string" },
+        "assessmentTitle": { "type": "string" },
+        "objectiveScore": { "type": "integer" },
+        "essayAnswer": { "type": "string" },
+        "finalScore": { "type": "integer" },
+        "passed": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["GRADED", "PENDING_REVIEW"] },
+        "feedback": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "courseId", "assessmentId", "assessmentTitle", "objectiveScore", "finalScore", "passed", "status", "createdAt", "updatedAt"]
+    },
+    "Certificate": {
+      "title": "Certificate",
+      "description": "Digital completion certificate issued after meeting course and assessment criteria.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "courseId": { "type": "string" },
+        "courseTitle": { "type": "string" },
+        "workloadHours": { "type": "integer" },
+        "finalScore": { "type": "integer" },
+        "validationCode": { "type": "string" },
+        "issuedAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "studentName", "courseId", "courseTitle", "workloadHours", "finalScore", "validationCode", "issuedAtLabel", "createdAt", "updatedAt"]
+    },
+    "CertificateValidation": {
+      "title": "CertificateValidation",
+      "description": "Public authenticity lookup record without unnecessary PII.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "userId": { "type": "string" },
+        "studentDisplayName": { "type": "string" },
+        "courseTitle": { "type": "string" },
+        "workloadHours": { "type": "integer" },
+        "issuedAtLabel": { "type": "string" },
+        "valid": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "userId", "studentDisplayName", "courseTitle", "workloadHours", "issuedAtLabel", "valid", "createdAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app notification center entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "category": { "type": "string", "enum": ["PURCHASE", "ENROLLMENT", "LESSON", "ASSESSMENT", "CERTIFICATE", "SUBSCRIPTION", "SUPPORT", "ADMIN"] },
+        "targetRoute": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "body", "category", "read", "createdAt", "updatedAt"]
+    },
+    "ActivityHistory": {
+      "title": "ActivityHistory",
+      "description": "Filterable audit trail of student learning and commercial events.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "type": { "type": "string", "enum": ["PURCHASE", "PAYMENT", "SUBSCRIPTION", "ENROLLMENT", "LESSON_COMPLETED", "ASSESSMENT", "CERTIFICATE", "SUPPORT", "ACCOUNT"] },
+        "title": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "title", "details", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Student support conversation with FUTURE team.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userPhotoUrl": { "type": "string" },
+        "subject": { "type": "string" },
+        "category": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "RESOLVED"] },
+        "lastMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "subject", "category", "status", "lastMessage", "createdAt", "updatedAt"]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Message inside a support ticket with optional verified image.",
+      "type": "object",
+      "properties": {
+        "ticketOwnerId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderPhotoUrl": { "type": "string" },
+        "fromAdmin": { "type": "boolean" },
+        "text": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "imageVerified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketOwnerId", "senderId", "senderName", "fromAdmin", "text", "createdAt"]
+    },
+    "UserReport": {
+      "title": "UserReport",
+      "description": "User-submitted report targeting general conduct, users, or chat messages.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["GENERAL", "USER", "MESSAGE"] },
+        "targetUserId": { "type": "string" },
+        "targetUserName": { "type": "string" },
+        "messageId": { "type": "string" },
+        "ticketId": { "type": "string" },
+        "messageExcerpt": { "type": "string" },
+        "reason": { "type": "string" },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "REVIEWING", "RESOLVED"] },
+        "adminNotes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "reporterName", "targetType", "reason", "details", "status", "createdAt", "updatedAt"]
+    },
+    "SystemErrorLog": {
+      "title": "SystemErrorLog",
+      "description": "Sanitized technical error log viewable exclusively by verified administrators.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "category": { "type": "string" },
+        "component": { "type": "string" },
+        "description": { "type": "string" },
+        "metadata": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "component", "description", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Trusted administrator role lookup collection."
+    },
+    "/admin_emails/{emailId}": {
+      "schema": { "$ref": "#/entities/AdminEmailMarker" },
+      "description": "Trusted administrator lookup collection keyed by lowercase email."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Catalog of FUTURE courses."
+    },
+    "/courses/{courseId}/lesson_contents/{lessonId}": {
+      "schema": { "$ref": "#/entities/LessonContent" },
+      "description": "Protected lesson content and didactic materials."
+    },
+    "/courses/{courseId}/lesson_contents/{lessonId}/lesson_media/{mediaId}": {
+      "schema": { "$ref": "#/entities/LessonMediaMeta" },
+      "description": "Metadata for lesson video or PDF attachments stored in Firestore."
+    },
+    "/courses/{courseId}/lesson_contents/{lessonId}/lesson_media/{mediaId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/LessonMediaChunk" },
+      "description": "Binary chunks for lesson video or PDF attachments."
+    },
+    "/courses/{courseId}/assessments/{assessmentId}": {
+      "schema": { "$ref": "#/entities/Assessment" },
+      "description": "Course assessments and grading criteria."
+    },
+    "/feed_posts/{postId}": {
+      "schema": { "$ref": "#/entities/FeedPost" },
+      "description": "Home screen editorial showcase cards."
+    },
+    "/feed_posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/FeedComment" },
+      "description": "Comments on Home feed posts."
+    },
+    "/subscription_plans/{planId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPlan" },
+      "description": "Configurable subscription plans."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and LGPD minor settings."
+    },
+    "/users/{userId}/liked_posts/{postId}": {
+      "schema": { "$ref": "#/entities/LikedPost" },
+      "description": "User likes on editorial feed posts."
+    },
+    "/users/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "User purchase orders."
+    },
+    "/users/{userId}/subscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "User subscriptions."
+    },
+    "/users/{userId}/enrollments/{courseId}": {
+      "schema": { "$ref": "#/entities/Enrollment" },
+      "description": "User course enrollments."
+    },
+    "/users/{userId}/lesson_progress/{lessonKey}": {
+      "schema": { "$ref": "#/entities/LessonProgress" },
+      "description": "User lesson completion and progress."
+    },
+    "/users/{userId}/lesson_attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/LessonAttendance" },
+      "description": "User foreground attendance records (>1h -> PRESENT)."
+    },
+    "/users/{userId}/study_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/StudyNote" },
+      "description": "User study notes."
+    },
+    "/users/{userId}/study_tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/StudyTask" },
+      "description": "User study tasks and checklists."
+    },
+    "/users/{userId}/assessment_attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/AssessmentAttempt" },
+      "description": "User assessment attempts."
+    },
+    "/users/{userId}/certificates/{certificateId}": {
+      "schema": { "$ref": "#/entities/Certificate" },
+      "description": "Issued digital certificates."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "User notification center."
+    },
+    "/users/{userId}/activity_history/{historyId}": {
+      "schema": { "$ref": "#/entities/ActivityHistory" },
+      "description": "User activity history."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "User support tickets."
+    },
+    "/support_tickets/{ticketId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportMessage" },
+      "description": "Messages inside support tickets."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/UserReport" },
+      "description": "Moderation and safety reports."
+    },
+    "/system_error_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SystemErrorLog" },
+      "description": "Sanitized technical error logs."
+    },
+    "/certificate_validations/{code}": {
+      "schema": { "$ref": "#/entities/CertificateValidation" },
+      "description": "Certificate authenticity validation registry."
+    }
+  }
+}
