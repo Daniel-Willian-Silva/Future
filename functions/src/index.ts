@@ -11,7 +11,7 @@ interface JsonResponse {
   status(code: number): { json(body: unknown): void };
 }
 
-const DATABASE_ID = "ai-studio-android-future-20f0c403-3fa1-4525-b1c6-d8348324144d";
+const DATABASE_ID = "(default)";
 const REGION = "southamerica-east1";
 const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 

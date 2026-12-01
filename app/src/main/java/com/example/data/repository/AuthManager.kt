@@ -49,7 +49,7 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 object AuthManager {
     private const val TAG = "Auth"
     private val REGISTERED_SHA1_SET = setOf(
-        "A5:7C:75:53:98:6C:8A:52:5C:2A:49:8C:43:9C:E5:A0:D5:DD:1F:A4"
+        "A3:AA:B7:DF:1D:0C:89:91:13:64:C3:98:A5:79:E5:DF:77:0A:BB:B2"
     )
 
     data class AppSigningFingerprints(
