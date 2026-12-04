@@ -107,11 +107,19 @@ test("Admin RBAC: email spoofing without email_verified fails; verified admin su
   const spoofedDb = testEnv.authenticatedContext("spoof_uid", {
     email: ADMIN_EMAIL,
     email_verified: false,
+    firebase: { sign_in_provider: "google.com" },
+  }).firestore();
+
+  const passwordAdminDb = testEnv.authenticatedContext("password_admin_uid", {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
   }).firestore();
 
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,
     email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
   }).firestore();
 
   const now = pastDate();
@@ -142,6 +150,7 @@ test("Admin RBAC: email spoofing without email_verified fails; verified admin su
   };
 
   await assertFails(spoofedDb.collection("courses").doc("excel_pro").set(coursePayload));
+  await assertFails(passwordAdminDb.collection("courses").doc("excel_pro").set(coursePayload));
   await assertSucceeds(adminDb.collection("courses").doc("excel_pro").set(coursePayload));
   await assertSucceeds(
     testEnv.authenticatedContext(ALICE_UID).firestore()
@@ -326,6 +335,7 @@ test("CollectionGroup queries: admin can list orders/subscriptions/attempts; reg
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,
     email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
   }).firestore();
 
   await assertSucceeds(
@@ -357,6 +367,7 @@ test("Admin CMS CRUD: admin can update/delete courses, lessons, assessments, fee
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,
     email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
   }).firestore();
 
   const courseRef = adminDb.collection("courses").doc("custom_course_1");
@@ -506,10 +517,12 @@ test("Multi-Admin delegation: admin can add/remove second admin by email or UID;
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
     email: "alice@future.edu.br",
     email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
   }).firestore();
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,
     email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
   }).firestore();
 
   // Alice cannot self-promote
@@ -724,6 +737,7 @@ test("User reports, verified support chat images, and sanitized system error log
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,
     email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
   }).firestore();
 
   // Reports: student can create OPEN report, cannot forge RESOLVED, cannot read Bob/Alice cross-reports
@@ -841,6 +855,7 @@ test("Admin full platform reset permissions: admin can delete user orders/enroll
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,
     email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
   }).firestore();
 
   await assertSucceeds(
@@ -892,10 +907,12 @@ test("Admin can delete courses, legacy-ID docs, feed posts, plans, and certifica
   const delegatedDb = testEnv.authenticatedContext(delegatedAdminUid, {
     email: "coord@future.edu.br",
     email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
   }).firestore();
   const rootAdminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,
     email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
   }).firestore();
 
   // Seed legacy/dotted-ID documents and catalog entries bypassing rules
@@ -977,6 +994,7 @@ test("Video lessons: admin-only deploy allows both < 60m and 1h+ videos while re
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,
     email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
   }).firestore();
 
   const courseRef = adminDb.collection("courses").doc("video_course_1");
@@ -1170,6 +1188,7 @@ test("Admin collectionGroup cleanup: admin can list & delete orphaned subcollect
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,
     email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
   }).firestore();
 
   // Seed orphaned subcollections whose parent doc was removed earlier
@@ -1207,6 +1226,7 @@ test("Lesson Media & Chunks: admin uploads chunks & meta; enrolled/preview stude
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
     email: ADMIN_EMAIL,
     email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
   }).firestore();
 
   const courseRef = adminDb.collection("courses").doc("media_course");

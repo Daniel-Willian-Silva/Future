@@ -44,6 +44,8 @@
 -keepclassmembers class com.google.firebase.** { *; }
 -keep class com.google.firebase.appcheck.** { *; }
 -keep class androidx.biometric.** { *; }
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn com.google.android.play.core.**
 -dontwarn javax.annotation.**

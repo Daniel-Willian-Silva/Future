@@ -1287,6 +1287,7 @@ fun SupportScreen(
 fun ProfileScreen(
     profile: UserProfile?,
     isAdmin: Boolean,
+    isGoogleOnlyAdminNotice: Boolean = false,
     onSaveProfile: (UserProfile) -> Unit,
     onOpenAdmin: () -> Unit,
     onOpenReport: () -> Unit = {},
@@ -1399,6 +1400,40 @@ fun ProfileScreen(
                             text = "Nome no certificado: ${profile.certificateFullName}",
                             style = MaterialTheme.typography.labelSmall,
                             color = c.success
+                        )
+                    }
+                }
+            }
+
+            if (isGoogleOnlyAdminNotice && !isAdmin) {
+                item {
+                    NeonBorderCard(brightBorder = true) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.AdminPanelSettings,
+                                contentDescription = null,
+                                tint = c.warning,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "Modo Admin Exclusivo via Google",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = c.warning,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Por segurança, contas acessadas com e-mail e senha entram apenas como ALUNO. Para usar o Painel Admin, saia desta sessão e toque em \"Continuar com Google\" com ${profile.email}.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = c.textSecondary
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        FuturePrimaryButton(
+                            text = "Sair e Entrar com Google",
+                            onClick = onSignOut,
+                            modifier = Modifier.testTag("profile_signout_for_google_admin_button")
                         )
                     }
                 }

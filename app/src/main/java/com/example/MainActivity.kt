@@ -315,7 +315,7 @@ private fun FutureAppRoot(
                 }
             }
         } else if (user == null) {
-            SecureScreenFlagEffect(enabled = true)
+            SecureScreenFlagEffect(enabled = false)
             AuthScreen(
                 rememberMe = rememberSession,
                 onRememberMeChange = { remember ->
@@ -611,6 +611,9 @@ private fun FutureMainNavigation(
     }
 
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val currentAuthEmail = Firebase.auth.currentUser?.email ?: profile.email
+    val isGoogleOnlyAdminNotice = !isAdmin &&
+        currentAuthEmail.trim().equals(AdminRepository.ROOT_ADMIN_EMAIL, ignoreCase = true)
     val coursesState by viewModel.coursesState.collectAsStateWithLifecycle()
     val feedPostsState by viewModel.feedPostsState.collectAsStateWithLifecycle()
     val likedPostIds by viewModel.likedPostIds.collectAsStateWithLifecycle()
@@ -830,6 +833,7 @@ private fun FutureMainNavigation(
         cartCount = cartCourseIds.size,
         unreadNotificationsCount = unreadNotifCount,
         isAdmin = isAdmin,
+        showAdminVerificationHint = isGoogleOnlyAdminNotice,
         isDarkTheme = themeMode != "LIGHT",
         onChangeThemeMode = { mode -> viewModel.setThemeMode(mode, profile) },
         snackbarHostState = snackbarHostState,
@@ -1058,6 +1062,7 @@ private fun FutureMainNavigation(
                         ProfileScreen(
                             profile = profile,
                             isAdmin = isAdmin,
+                            isGoogleOnlyAdminNotice = isGoogleOnlyAdminNotice,
                             onSaveProfile = { updated -> viewModel.saveProfile(updated, isNew = false) },
                             onOpenAdmin = { navigateSingleTop(Routes.ADMIN) },
                             onOpenReport = { reportDialogTarget = ReportDialogTarget(type = ReportType.GENERAL) },

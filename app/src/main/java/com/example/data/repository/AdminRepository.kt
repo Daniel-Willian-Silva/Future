@@ -29,6 +29,7 @@ import com.example.domain.model.UserReport
 import com.example.ui.navigation.Routes
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
+import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
@@ -79,6 +80,14 @@ class AdminRepository(
 
     suspend fun checkIsAdmin(): Boolean {
         val user = auth.currentUser ?: return false
+        val signInProvider = try {
+            user.getIdToken(false).await().signInProvider
+        } catch (_: Exception) {
+            null
+        }
+        if (signInProvider != GoogleAuthProvider.PROVIDER_ID) {
+            return false
+        }
         val cleanEmail = user.email?.trim()?.lowercase()
         if (user.isEmailVerified && cleanEmail != null) {
             if (cleanEmail == ROOT_ADMIN_EMAIL) return true

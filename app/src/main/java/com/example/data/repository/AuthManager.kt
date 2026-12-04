@@ -12,6 +12,7 @@ import java.security.MessageDigest
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -19,6 +20,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.app
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
@@ -27,6 +29,7 @@ import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -164,47 +167,127 @@ object AuthManager {
                     onAuthError("Contexto de Activity inválido para autenticação.")
                     return@launch
                 }
-                val cred = try {
-                    credentialManager.getCredential(activity, primaryRequest).credential
-                } catch (primaryNoCred: NoCredentialException) {
-                    SecurityLogger.w(TAG, "Primary GetSignInWithGoogleOption returned NoCredentialException", primaryNoCred)
-                    val fallbackOption = GetGoogleIdOption.Builder()
-                        .setFilterByAuthorizedAccounts(false)
-                        .setServerClientId(clientId)
-                        .setAutoSelectEnabled(false)
-                        .build()
-                    val fallbackRequest = GetCredentialRequest.Builder()
-                        .addCredentialOption(fallbackOption)
-                        .build()
-                    credentialManager.getCredential(activity, fallbackRequest).credential
+                var signedIn = false
+                try {
+                    val cred = try {
+                        credentialManager.getCredential(activity, primaryRequest).credential
+                    } catch (primaryErr: GetCredentialException) {
+                        if (isGenuineUserCancellation(primaryErr)) {
+                            throw primaryErr
+                        }
+                        SecurityLogger.w(
+                            TAG,
+                            "Primary GetSignInWithGoogleOption failed (${primaryErr::class.java.simpleName}: ${primaryErr.localizedMessage}), trying GetGoogleIdOption fallback",
+                            primaryErr
+                        )
+                        val fallbackOption = GetGoogleIdOption.Builder()
+                            .setFilterByAuthorizedAccounts(false)
+                            .setServerClientId(clientId)
+                            .setAutoSelectEnabled(false)
+                            .build()
+                        val fallbackRequest = GetCredentialRequest.Builder()
+                            .addCredentialOption(fallbackOption)
+                            .build()
+                        try {
+                            credentialManager.getCredential(activity, fallbackRequest).credential
+                        } catch (fallbackErr: GetCredentialException) {
+                            if (isGenuineUserCancellation(fallbackErr)) {
+                                throw fallbackErr
+                            }
+                            throw primaryErr
+                        }
+                    }
+
+                    if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                        val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                        Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                        signedIn = true
+                    } else {
+                        onAuthError("Tipo de credencial inesperado retornado pelo Google.")
+                        return@launch
+                    }
+                } catch (credErr: Exception) {
+                    if (isGenuineUserCancellation(credErr)) {
+                        throw credErr
+                    }
+                    if (credErr is FirebaseAuthException) {
+                        throw credErr
+                    }
+                    SecurityLogger.w(
+                        TAG,
+                        "CredentialManager failed (${credErr::class.java.simpleName}: ${credErr.message}), falling back to Firebase OAuthProvider",
+                        credErr
+                    )
+                    try {
+                        val pending = Firebase.auth.pendingAuthResult
+                        if (pending != null) {
+                            pending.await()
+                        } else {
+                            val oauthProvider = OAuthProvider.newBuilder("google.com")
+                                .addCustomParameter("prompt", "select_account")
+                                .build()
+                            Firebase.auth.startActivityForSignInWithProvider(activity, oauthProvider).await()
+                        }
+                        signedIn = true
+                    } catch (webErr: Exception) {
+                        val webCode = (webErr as? FirebaseAuthException)?.errorCode.orEmpty()
+                        val webMsg = webErr.localizedMessage.orEmpty()
+                        if (webCode.equals("ERROR_WEB_CONTEXT_CANCELED", ignoreCase = true) ||
+                            webMsg.contains("canceled", ignoreCase = true) ||
+                            webMsg.contains("cancelled", ignoreCase = true)
+                        ) {
+                            onAuthCancelled(webMsg)
+                            return@launch
+                        }
+                        if (webErr is FirebaseAuthException) {
+                            val mapped = mapFirebaseAuthException(webErr, "Falha ao autenticar conta Google.")
+                            val fp = getAppSigningFingerprints(context)
+                            val sha1Text = fp.sha1 ?: "indisponível"
+                            onAuthError("$mapped [Credential: ${credErr::class.java.simpleName} (${credErr.localizedMessage.orEmpty()}) | SHA-1: $sha1Text]")
+                            return@launch
+                        }
+                        val fp = getAppSigningFingerprints(context)
+                        val sha1Text = fp.sha1 ?: "indisponível"
+                        val projectId = runCatching { Firebase.app.options.projectId }.getOrNull().orEmpty()
+                        onAuthError(
+                            "Falha no Login Google. Credential: ${credErr::class.java.simpleName} (${credErr.localizedMessage.orEmpty().ifBlank { "sem detalhes" }}) | Web: ${webErr::class.java.simpleName} (${webMsg.ifBlank { "sem detalhes" }}) | Pacote: ${context.packageName} | SHA-1: $sha1Text | Projeto: $projectId"
+                        )
+                        return@launch
+                    }
                 }
 
-                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                if (signedIn) {
                     onAuthSuccess()
-                } else {
-                    onAuthError("Tipo de credencial inesperado retornado pelo Google.")
                 }
             } catch (e: GetCredentialCancellationException) {
                 SecurityLogger.w(TAG, "Google Sign-In cancelled", e)
                 onAuthCancelled(e.localizedMessage)
-            } catch (e: NoCredentialException) {
-                SecurityLogger.w(TAG, "Google Sign-In no credential", e)
-                onAuthError(
-                    "Nenhuma conta Google retornou credencial (${e.localizedMessage ?: "NoCredential"})."
-                )
+            } catch (e: FirebaseAuthException) {
+                SecurityLogger.e(TAG, "Firebase Google Sign-In failed (${e.errorCode})", e)
+                onAuthError(mapFirebaseAuthException(e, "Falha ao autenticar conta Google no Firebase."))
             } catch (e: Exception) {
                 SecurityLogger.e(TAG, "Google Sign-In failed", e)
                 val msg = e.localizedMessage.orEmpty()
-                val friendly = if (msg.contains("28444") || msg.contains("DEVELOPER_ERROR", ignoreCase = true) || msg.contains("10:")) {
-                    "Assinatura SHA-1 deste APK não está autorizada no Firebase Console para Login Google ($msg)."
-                } else {
-                    msg.ifBlank { "Falha ao entrar com Google." }
-                }
-                onAuthError(friendly)
+                val fp = getAppSigningFingerprints(context)
+                val sha1Text = fp.sha1 ?: "indisponível"
+                val projectId = runCatching { Firebase.app.options.projectId }.getOrNull().orEmpty()
+                onAuthError(
+                    "Falha ao entrar com Google (${e::class.java.simpleName}: ${msg.ifBlank { "erro desconhecido" }}). Pacote: ${context.packageName} | SHA-1: $sha1Text | Projeto: $projectId"
+                )
             }
         }
+    }
+
+    private fun isGenuineUserCancellation(e: Throwable): Boolean {
+        if (e !is GetCredentialCancellationException) return false
+        val msg = e.localizedMessage.orEmpty().lowercase()
+        return !(msg.contains("reauth") ||
+            msg.contains("[16]") ||
+            msg.contains("16]") ||
+            msg.contains("28444") ||
+            msg.contains("10:") ||
+            msg.contains("developer") ||
+            msg.contains("config"))
     }
 
     fun signInWithEmailPassword(
@@ -252,7 +335,8 @@ object AuthManager {
         }
         scope.launch {
             try {
-                Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+                val result = Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+                runCatching { result.user?.sendEmailVerification()?.await() }
                 onAuthSuccess()
             } catch (e: Exception) {
                 SecurityLogger.w(TAG, "Email/password sign-up failed", e)
@@ -275,7 +359,7 @@ object AuthManager {
         scope.launch {
             try {
                 Firebase.auth.sendPasswordResetEmail(cleanEmail).await()
-                onSuccess("E-mail de redefinição de senha enviado para $cleanEmail.")
+                onSuccess("E-mail de redefinição enviado para $cleanEmail. Abra o link no seu Gmail (confira também o Spam), defina a senha e volte na aba \"Entrar\".")
             } catch (e: Exception) {
                 SecurityLogger.w(TAG, "Password reset failed", e)
                 onError(mapFirebaseAuthException(e, "Não foi possível enviar o e-mail de redefinição."))
@@ -286,22 +370,24 @@ object AuthManager {
     private fun mapFirebaseAuthException(e: Exception, fallback: String): String {
         val rawMsg = e.localizedMessage.orEmpty()
         val errorCode = (e as? FirebaseAuthException)?.errorCode.orEmpty()
+        val projectId = runCatching { Firebase.app.options.projectId }.getOrNull().orEmpty()
         if (errorCode.equals("ERROR_OPERATION_NOT_ALLOWED", ignoreCase = true) ||
             rawMsg.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ||
             rawMsg.contains("not allowed", ignoreCase = true) ||
             rawMsg.contains("CONFIGURATION_NOT_FOUND", ignoreCase = true)
         ) {
-            return "O provedor E-mail/Senha precisa estar ativado no Firebase Console (Authentication > Sign-in method > E-mail/senha). Enquanto isso, entre com \"Continuar com Google\"."
+            val projNote = if (projectId.isNotBlank()) " no projeto $projectId" else ""
+            return "Provedor de login desativado$projNote (${errorCode.ifBlank { "CONFIGURATION_NOT_FOUND" }}). No Firebase Console, ative em Authentication > Sign-in method (E-mail/senha e Google)."
         }
         return when (e) {
             is FirebaseAuthWeakPasswordException -> "Senha muito fraca. Use pelo menos 6 caracteres."
             is FirebaseAuthInvalidUserException -> "Nenhuma conta com senha encontrada para este e-mail. Toque em \"Criar conta\" acima ou entre com Google."
-            is FirebaseAuthUserCollisionException -> "Este e-mail já está cadastrado (possivelmente via Google). Toque em \"Continuar com Google\" ou use \"Esqueci minha senha\"."
+            is FirebaseAuthUserCollisionException -> "Este e-mail já está cadastrado no projeto. Toque na aba \"Entrar\" e use \"Esqueci minha senha\" para definir sua senha por e-mail (isso também verifica a conta de administrador), ou entre com \"Continuar com Google\"."
             is FirebaseAuthInvalidCredentialsException -> {
                 if (errorCode.equals("ERROR_INVALID_EMAIL", ignoreCase = true)) {
                     "Formato de e-mail inválido. Verifique o endereço digitado."
                 } else {
-                    "E-mail ou senha incorretos. Se esta conta usa login do Google, entre por \"Continuar com Google\" ou crie uma senha em \"Criar conta\"."
+                    "E-mail ou senha incorretos. Se é seu primeiro acesso no projeto novo, toque na aba \"Criar conta\" acima ou entre por \"Continuar com Google\"."
                 }
             }
             else -> when {
@@ -310,10 +396,13 @@ object AuthManager {
                     "Muitas tentativas seguidas. Aguarde alguns instantes e tente novamente."
                 rawMsg.contains("INVALID_LOGIN_CREDENTIALS", ignoreCase = true) ||
                     rawMsg.contains("wrong-password", ignoreCase = true) ->
-                    "E-mail ou senha incorretos. Se você entra pelo Google, toque em \"Continuar com Google\" ou cadastre uma senha em \"Criar conta\"."
+                    "E-mail ou senha incorretos. Se é seu primeiro acesso no projeto novo, use a aba \"Criar conta\" ou entre com \"Continuar com Google\"."
                 rawMsg.contains("NETWORK", ignoreCase = true) ->
-                    "Falha de conexão. Verifique sua internet e tente novamente."
-                else -> rawMsg.ifBlank { fallback }
+                    "Falha de conexão com a internet. Verifique sua rede e tente novamente."
+                else -> {
+                    val codeNote = if (errorCode.isNotBlank()) "[$errorCode] " else ""
+                    "$codeNote${rawMsg.ifBlank { fallback }}"
+                }
             }
         }
     }

@@ -112,6 +112,7 @@ fun FutureAppShell(
     cartCount: Int,
     unreadNotificationsCount: Int,
     isAdmin: Boolean,
+    showAdminVerificationHint: Boolean = false,
     isDarkTheme: Boolean,
     onChangeThemeMode: (String) -> Unit,
     snackbarHostState: SnackbarHostState,
@@ -271,6 +272,40 @@ fun FutureAppShell(
                                                 )
                                             }
                                         }
+                                    }
+                                }
+
+                                if (showAdminVerificationHint && !isAdmin) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(c.warning.copy(alpha = 0.14f))
+                                            .border(1.dp, c.warning.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                scope.launch { drawerState.close() }
+                                                onNavigate(Routes.PROFILE)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            .testTag("drawer_verify_admin_hint"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.AdminPanelSettings,
+                                            contentDescription = "Admin exclusivo via login Google",
+                                            tint = c.warning,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = "Admin requer entrar pelo Google",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = c.warning,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }

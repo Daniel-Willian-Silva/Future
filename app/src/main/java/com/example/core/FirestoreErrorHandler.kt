@@ -2,6 +2,7 @@ package com.example.core
 
 import com.example.BuildConfig
 import com.google.firebase.Firebase
+import com.google.firebase.app
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -31,7 +32,7 @@ fun handleFirestoreError(
         return "${operationType.value}:${rootError.message.orEmpty().take(120)}"
     }
 
-    val currentUser = Firebase.auth.currentUser
+    val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
     val providerInfoList = currentUser?.providerData?.map { provider ->
         JSONObject().apply {
             put("providerId", provider.providerId)
@@ -67,12 +68,34 @@ fun unwrapFirestoreMessage(error: Throwable, fallback: String): String {
         .filterIsInstance<FirebaseFirestoreException>()
         .firstOrNull()
     val root = firestoreError ?: error
+    val code = firestoreError?.code
+    val projectId = runCatching { Firebase.app.options.projectId }.getOrNull().orEmpty()
+    val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+    val accountEmail = currentUser?.email?.trim()?.takeIf { it.isNotBlank() } ?: "não autenticado"
+    val verifiedNote = if (currentUser != null && !currentUser.isEmailVerified) " - e-mail não verificado" else ""
+    val diag = buildList {
+        if (code != null) add("código: ${code.name}")
+        if (projectId.isNotBlank()) add("projeto: $projectId")
+        add("conta: $accountEmail$verifiedNote")
+    }.joinToString(" | ")
+
     return when {
-        root.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true ->
-            "Permissão insuficiente para esta operação. Verifique sua matrícula ou conta."
-        root.message?.contains("UNAVAILABLE", ignoreCase = true) == true ->
-            "Sem conexão com o servidor no momento. Tente novamente em instantes."
-        else -> root.localizedMessage ?: fallback
+        code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+            root.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true ->
+            "Permissão negada no Firestore ($diag). Confirme se todo o arquivo firestore.rules foi publicado no banco (default) e se o App Check não está impondo bloqueio."
+        code == FirebaseFirestoreException.Code.NOT_FOUND ->
+            "Banco ou registro não encontrado no Firestore ($diag). Verifique se o banco (default) está ativo no projeto."
+        code == FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+            "Sessão ou token App Check recusado pelo Firestore ($diag). Entre novamente pelo botão Continuar com Google."
+        code == FirebaseFirestoreException.Code.FAILED_PRECONDITION ->
+            "Erro de pré-condição/índice no Firestore ($diag): ${root.localizedMessage ?: fallback}"
+        code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+            root.message?.contains("UNAVAILABLE", ignoreCase = true) == true ->
+            "Sem conexão com o servidor Firestore no momento ($diag). Tente novamente em instantes."
+        else -> {
+            val base = root.localizedMessage?.takeIf { it.isNotBlank() } ?: fallback
+            if (firestoreError != null) "$base ($diag)" else base
+        }
     }
 }
 
