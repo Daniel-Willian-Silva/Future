@@ -30,13 +30,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.AddShoppingCart
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +50,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,10 +71,13 @@ import androidx.compose.ui.unit.sp
 import com.example.core.FutureCoverImage
 import com.example.core.UiState
 import com.example.core.formatBrlFromCents
+import com.example.core.formatTimestampPtBr
 import com.example.core.safeEnumValueOf
 import com.example.data.repository.parseSyllabusEntry
+import com.example.domain.model.BillingMode
 import com.example.domain.model.Course
 import com.example.domain.model.CourseCategory
+import com.example.domain.model.CourseReview
 import com.example.domain.model.DifficultyLevel
 import com.example.domain.model.Enrollment
 import com.example.domain.model.Subscription
@@ -77,6 +90,7 @@ import com.example.ui.theme.FutureShimmerCard
 import com.example.ui.theme.FutureTagChip
 import com.example.ui.theme.NeonBorderCard
 import com.example.ui.theme.futureColors
+import java.util.Locale
 
 @Composable
 fun CatalogScreen(
@@ -84,6 +98,10 @@ fun CatalogScreen(
     searchQuery: String,
     selectedCategory: String?,
     selectedSubcategory: String?,
+    favoriteCourseIds: Set<String> = emptySet(),
+    onlyFavorites: Boolean = false,
+    onToggleOnlyFavorites: (Boolean) -> Unit = {},
+    onToggleFavorite: (String) -> Unit = {},
     onSearchChange: (String) -> Unit,
     onSelectCategory: (String?) -> Unit,
     onSelectSubcategory: (String?) -> Unit,
@@ -124,8 +142,19 @@ fun CatalogScreen(
             item {
                 FutureTagChip(
                     label = "Todos",
-                    selected = selectedCategory == null,
-                    onClick = { onSelectCategory(null) }
+                    selected = selectedCategory == null && !onlyFavorites,
+                    onClick = {
+                        onToggleOnlyFavorites(false)
+                        onSelectCategory(null)
+                    }
+                )
+            }
+            item {
+                FutureTagChip(
+                    label = "Favoritos (${favoriteCourseIds.size})",
+                    selected = onlyFavorites,
+                    accentColor = c.warning,
+                    onClick = { onToggleOnlyFavorites(!onlyFavorites) }
                 )
             }
             items(CourseCategory.entries) { cat ->
@@ -175,7 +204,8 @@ fun CatalogScreen(
             }
             is UiState.Success -> {
                 val filtered = coursesState.data.filter { course ->
-                    (selectedCategory == null || course.category == selectedCategory) &&
+                    (!onlyFavorites || course.id in favoriteCourseIds) &&
+                        (selectedCategory == null || course.category == selectedCategory) &&
                         (selectedSubcategory == null || course.subcategory.equals(selectedSubcategory, ignoreCase = true) || course.title.contains(selectedSubcategory, ignoreCase = true)) &&
                         (searchQuery.isBlank() || course.title.contains(searchQuery, ignoreCase = true) || course.description.contains(searchQuery, ignoreCase = true) || course.subcategory.contains(searchQuery, ignoreCase = true))
                 }
@@ -185,6 +215,8 @@ fun CatalogScreen(
                         Text(
                             text = if (coursesState.data.isEmpty()) {
                                 "Nenhum curso publicado."
+                            } else if (onlyFavorites) {
+                                "Você ainda não favoritou nenhum curso."
                             } else {
                                 "Nenhum curso encontrado."
                             },
@@ -206,7 +238,12 @@ fun CatalogScreen(
                             contentPadding = PaddingValues(bottom = 18.dp)
                         ) {
                             items(filtered, key = { it.id }) { course ->
-                                CatalogCourseCard(course = course, onClick = { onOpenCourse(course.id) })
+                                CatalogCourseCard(
+                                    course = course,
+                                    isFavorite = course.id in favoriteCourseIds,
+                                    onToggleFavorite = { onToggleFavorite(course.id) },
+                                    onClick = { onOpenCourse(course.id) }
+                                )
                             }
                         }
                     }
@@ -222,6 +259,13 @@ fun CourseDetailScreen(
     enrollment: Enrollment?,
     subscription: Subscription?,
     inCart: Boolean,
+    isFavorite: Boolean = false,
+    billingMode: BillingMode = BillingMode.ASAAS_DIRECT,
+    reviews: List<CourseReview> = emptyList(),
+    onOpenReviewsLoad: (String) -> Unit = {},
+    onToggleFavorite: () -> Unit = {},
+    onSubmitReview: (Long, String) -> Unit = { _, _ -> },
+    onPlayBillingBuy: (Course) -> Unit = {},
     onBack: () -> Unit,
     onAddToCart: (Course) -> Unit,
     onBuyNow: (Course) -> Unit,
@@ -237,11 +281,17 @@ fun CourseDetailScreen(
         return
     }
 
+    LaunchedEffect(course.id) {
+        onOpenReviewsLoad(course.id)
+    }
+
     val isEnrolled = enrollment != null && enrollment.status == "ACTIVE"
     val hasActiveSub = subscription?.status == SubscriptionStatus.ACTIVE.name && course.includedInSubscription
     val difficultyLabel = safeEnumValueOf(course.difficulty, DifficultyLevel.INICIANTE).label
     val categoryLabel = safeEnumValueOf(course.category, CourseCategory.INFORMATICA).label
     val syllabusItems = course.syllabus.mapIndexed { i, s -> parseSyllabusEntry(s, i) }
+    val avgRating = if (reviews.isNotEmpty()) reviews.map { it.rating }.average() else course.ratingAverage
+    val totalRatings = if (reviews.isNotEmpty()) reviews.size else course.ratingCount.toInt()
 
     Column(
         modifier = Modifier
@@ -303,6 +353,26 @@ fun CourseDetailScreen(
                     selected = true,
                     modifier = Modifier.weight(1f, fill = false)
                 )
+                Spacer(Modifier.width(6.dp))
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = if (isFavorite) "Remover dos favoritos" else "Favoritar curso",
+                            tint = if (isFavorite) c.warning else Color.White
+                        )
+                    }
+                }
             }
 
             Column(
@@ -343,6 +413,12 @@ fun CourseDetailScreen(
                     InfoPill(Icons.Outlined.AccessTime, course.formatWorkloadShort())
                     InfoPill(Icons.Outlined.Person, course.instructorName)
                     InfoPill(Icons.Outlined.Verified, difficultyLabel)
+                    if (totalRatings > 0) {
+                        InfoPill(
+                            Icons.Filled.Star,
+                            "${String.format(Locale.US, "%.1f", avgRating)} ($totalRatings)"
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(16.dp))
@@ -409,18 +485,46 @@ fun CourseDetailScreen(
                                 Spacer(Modifier.height(8.dp))
                             }
 
-                            FuturePrimaryButton(
-                                text = "Comprar Agora",
-                                onClick = { onBuyNow(course) },
-                                modifier = Modifier.testTag("course_buy_now_button")
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            FutureOutlinedButton(
-                                text = if (inCart) "Já está no Carrinho" else "Adicionar ao Carrinho",
-                                enabled = !inCart,
-                                onClick = { onAddToCart(course) },
-                                modifier = Modifier.fillMaxWidth().testTag("course_add_cart_button")
-                            )
+                            when (billingMode) {
+                                BillingMode.CONSUMPTION_ONLY -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = c.surfaceElevated,
+                                        border = BorderStroke(1.dp, c.borderSubtle),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Modo Assinante Externo: matrículas e aquisições deste curso são gerenciadas pela sua conta institucional ou equipe FUTURE.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = c.textSecondary,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+                                BillingMode.PLAY_BILLING -> {
+                                    val playConfigured = !course.playProductId.isNullOrBlank()
+                                    FuturePrimaryButton(
+                                        text = if (playConfigured) "Comprar pelo Google Play" else "Produto Google Play em configuração",
+                                        enabled = playConfigured,
+                                        onClick = { onPlayBillingBuy(course) },
+                                        modifier = Modifier.testTag("course_play_billing_buy_button")
+                                    )
+                                }
+                                BillingMode.ASAAS_DIRECT -> {
+                                    FuturePrimaryButton(
+                                        text = "Comprar Agora",
+                                        onClick = { onBuyNow(course) },
+                                        modifier = Modifier.testTag("course_buy_now_button")
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    FutureOutlinedButton(
+                                        text = if (inCart) "Já está no Carrinho" else "Adicionar ao Carrinho",
+                                        enabled = !inCart,
+                                        onClick = { onAddToCart(course) },
+                                        modifier = Modifier.fillMaxWidth().testTag("course_add_cart_button")
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -511,6 +615,92 @@ fun CourseDetailScreen(
                     }
                 }
 
+                Spacer(Modifier.height(16.dp))
+
+                AnimatedEntrance(delayMillis = 190) {
+                    var myRating by remember(course.id) { mutableLongStateOf(5L) }
+                    var myComment by remember(course.id) { mutableStateOf("") }
+                    NeonBorderCard {
+                        Text(
+                            text = if (totalRatings > 0) {
+                                "Avaliações dos Alunos (${String.format(Locale.US, "%.1f", avgRating)} ★ • $totalRatings)"
+                            } else {
+                                "Avaliações dos Alunos"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = c.textPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        if (isEnrolled || hasActiveSub) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("Sua nota:", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                                (1L..5L).forEach { star ->
+                                    IconButton(
+                                        onClick = { myRating = star },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (star <= myRating) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                            contentDescription = "$star estrelas",
+                                            tint = if (star <= myRating) c.warning else c.textMuted,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            OutlinedTextField(
+                                value = myComment,
+                                onValueChange = { myComment = it },
+                                label = { Text("Conte o que achou do curso") },
+                                minLines = 2,
+                                colors = futureTextFieldColors(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            FutureOutlinedButton(
+                                text = "Publicar Avaliação",
+                                onClick = {
+                                    onSubmitReview(myRating, myComment.trim())
+                                    myComment = ""
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(10.dp))
+                        }
+
+                        if (reviews.isEmpty()) {
+                            Text("Ainda não há avaliações neste curso.", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                        } else {
+                            reviews.forEach { rev ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = c.surfaceElevated,
+                                    border = BorderStroke(1.dp, c.borderSubtle),
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(rev.authorName.ifBlank { "Aluno" }, style = MaterialTheme.typography.labelLarge, color = c.textPrimary)
+                                            Text("${"★".repeat(rev.rating.toInt().coerceIn(1, 5))} • ${formatTimestampPtBr(rev.createdAt)}", style = MaterialTheme.typography.labelSmall, color = c.warning)
+                                        }
+                                        if (rev.comment.isNotBlank()) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(rev.comment, style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(22.dp))
             }
         }
@@ -518,7 +708,12 @@ fun CourseDetailScreen(
 }
 
 @Composable
-private fun CatalogCourseCard(course: Course, onClick: () -> Unit) {
+private fun CatalogCourseCard(
+    course: Course,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onClick: () -> Unit
+) {
     val c = MaterialTheme.futureColors
     val categoryLabel = safeEnumValueOf(course.category, CourseCategory.INFORMATICA).label
     val difficultyLabel = safeEnumValueOf(course.difficulty, DifficultyLevel.INICIANTE).label
@@ -628,6 +823,17 @@ private fun CatalogCourseCard(course: Course, onClick: () -> Unit) {
                                 Text("VIP", style = MaterialTheme.typography.labelSmall, color = c.textPrimary)
                             }
                         }
+                    }
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = if (isFavorite) "Remover favorito" else "Favoritar",
+                            tint = if (isFavorite) c.warning else c.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }

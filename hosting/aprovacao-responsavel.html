@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Aprovação do Responsável Legal — FUTURE</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <a class="brand-title" href="/">FUTURE</a>
+        <span class="brand-sub">Proteção a Menores • Art. 14 da LGPD</span>
+      </div>
+      <nav class="nav">
+        <a href="/">Início</a>
+        <a href="/privacidade.html">Privacidade</a>
+      </nav>
+    </header>
+
+    <section class="card">
+      <h1>Autorização do Responsável Legal</h1>
+      <p class="muted">
+        Conforme o Art. 14 da LGPD e o ECA Digital, o cadastro de estudantes menores de 18 anos requer a confirmação expressa de um pai, mãe ou responsável legal.
+      </p>
+
+      <form id="consent-form">
+        <label class="muted" for="token">Código/Token de Autorização</label>
+        <input id="token" type="text" required placeholder="Token recebido do aplicativo" style="margin: 6px 0 14px;" />
+
+        <label class="muted" for="guardian-name">Nome completo do responsável legal</label>
+        <input id="guardian-name" type="text" required placeholder="Ex.: Maria Aparecida da Silva" style="margin: 6px 0 14px;" />
+
+        <label class="muted" for="guardian-email">E-mail do responsável legal</label>
+        <input id="guardian-email" type="email" required placeholder="responsavel@exemplo.com" style="margin: 6px 0 16px;" />
+
+        <button class="btn" type="submit">Confirmar Autorização do Responsável</button>
+      </form>
+
+      <div id="consent-result" class="result-box" hidden></div>
+    </section>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const tokenInput = document.getElementById("token");
+    if (params.get("token")) {
+      tokenInput.value = params.get("token");
+    }
+
+    const form = document.getElementById("consent-form");
+    const resultEl = document.getElementById("consent-result");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      resultEl.hidden = false;
+      resultEl.innerHTML = '<p class="muted">Validando autorização no servidor...</p>';
+      try {
+        const res = await fetch("/api/confirm-parental-consent", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            token: tokenInput.value.trim(),
+            guardianName: document.getElementById("guardian-name").value.trim(),
+            guardianEmail: document.getElementById("guardian-email").value.trim()
+          })
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          resultEl.innerHTML = `
+            <span class="badge badge-ok">AUTORIZAÇÃO CONFIRMADA</span>
+            <p style="margin-top: 10px;">A conta do estudante foi verificada com sucesso para uso supervisionado na plataforma FUTURE.</p>
+          `;
+        } else {
+          resultEl.innerHTML = `<span class="badge badge-err">NÃO CONFIRMADO</span><p>${data.error || "Token inválido ou expirado."}</p>`;
+        }
+      } catch {
+        resultEl.innerHTML = '<span class="badge badge-warn">CONEXÃO</span><p>Falha de rede ao confirmar autorização.</p>';
+      }
+    });
+  </script>
+</body>
+</html>

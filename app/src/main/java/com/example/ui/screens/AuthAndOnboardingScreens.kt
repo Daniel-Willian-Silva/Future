@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -826,8 +827,13 @@ fun OnboardingLgpdScreen(
 }
 
 @Composable
-fun LgpdPolicyDialog(onDismiss: () -> Unit) {
+fun LgpdPolicyDialog(
+    onDismiss: () -> Unit,
+    publicWebUrl: String = "https://future-3ccdc.web.app"
+) {
     val c = MaterialTheme.futureColors
+    val uriHandler = LocalUriHandler.current
+    val privacyUrl = "${publicWebUrl.trim().trimEnd('/').ifBlank { "https://future-3ccdc.web.app" }}/privacidade.html"
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = c.surfaceElevated,
@@ -842,6 +848,11 @@ fun LgpdPolicyDialog(onDismiss: () -> Unit) {
                         "3. Segurança Financeira: Nunca armazenamos números completos de cartões de crédito. Pagamentos PIX, Cartão e Boleto são processados pelo gateway configurado.\n\n" +
                         "4. Direitos LGPD: Você pode visualizar, corrigir ou excluir seus dados pessoais a qualquer momento na aba Perfil."
                 )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { runCatching { uriHandler.openUri(privacyUrl) } }) {
+                Text("Abrir na Web", color = c.accentGlow)
             }
         },
         confirmButton = {

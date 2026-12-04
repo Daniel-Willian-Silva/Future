@@ -56,6 +56,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.ui.platform.LocalUriHandler
+import com.example.domain.model.PlatformConfig
 import com.example.core.UiState
 import com.example.core.formatTimestampPtBr
 import com.example.domain.model.Assessment
@@ -158,6 +161,9 @@ fun AssessmentsScreen(
                 if (activeExam != null && selectedCourse != null) {
                     val exam = activeExam!!
                     item {
+                        val renderedQuestions = remember(exam.id, exam.shuffleQuestions) {
+                            if (exam.shuffleQuestions) exam.questions.shuffled() else exam.questions
+                        }
                         NeonBorderCard(brightBorder = true) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -191,7 +197,7 @@ fun AssessmentsScreen(
 
                             Spacer(Modifier.height(12.dp))
 
-                            exam.questions.forEachIndexed { idx, q ->
+                            renderedQuestions.forEachIndexed { idx, q ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -281,6 +287,19 @@ fun AssessmentsScreen(
                             ?.filter { it.assessmentId == assessment.id && it.courseId == assessment.courseId }
                             .orEmpty()
                         val remaining = (assessment.maxAttempts - attemptsForExam.size).coerceAtLeast(0L)
+                        val cooldownRemainMin = remember(attemptsForExam, assessment.cooldownHours) {
+                            if (assessment.cooldownHours <= 0L) 0L
+                            else {
+                                val lastTime = attemptsForExam.firstOrNull()?.createdAt?.toDate()?.time
+                                if (lastTime == null) 0L
+                                else {
+                                    val cdMs = assessment.cooldownHours * 3600L * 1000L
+                                    val elapsed = System.currentTimeMillis() - lastTime
+                                    if (elapsed < cdMs) ((cdMs - elapsed) / 60_000L).coerceAtLeast(1L) else 0L
+                                }
+                            }
+                        }
+                        var showExplanations by remember(assessment.id) { mutableStateOf(false) }
 
                         NeonBorderCard {
                             Text(assessment.title, style = MaterialTheme.typography.titleMedium, color = c.textPrimary, fontWeight = FontWeight.Bold)
@@ -292,14 +311,34 @@ fun AssessmentsScreen(
                             )
                             Spacer(Modifier.height(10.dp))
                             FuturePrimaryButton(
-                                text = if (remaining > 0) "Iniciar Avaliação" else "Limite de Tentativas Atingido",
-                                enabled = remaining > 0,
+                                text = when {
+                                    remaining <= 0L -> "Limite de Tentativas Atingido"
+                                    cooldownRemainMin > 0L -> "Aguarde $cooldownRemainMin min (Intervalo)"
+                                    else -> "Iniciar Avaliação"
+                                },
+                                enabled = remaining > 0L && cooldownRemainMin == 0L,
                                 onClick = {
                                     selectedAnswers.clear()
                                     essayAnswer = ""
                                     activeExam = assessment
                                 }
                             )
+                            if (attemptsForExam.isNotEmpty() && assessment.questions.any { !it.explanation.isNullOrBlank() }) {
+                                Spacer(Modifier.height(6.dp))
+                                FutureOutlinedButton(
+                                    text = if (showExplanations) "Ocultar Gabarito Comentado" else "Ver Gabarito Comentado",
+                                    onClick = { showExplanations = !showExplanations },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (showExplanations) {
+                                    Spacer(Modifier.height(8.dp))
+                                    assessment.questions.filter { !it.explanation.isNullOrBlank() }.forEachIndexed { idx, q ->
+                                        Text("${idx + 1}. ${q.prompt}", style = MaterialTheme.typography.labelLarge, color = c.textPrimary)
+                                        Text("Explicação: ${q.explanation}", style = MaterialTheme.typography.bodySmall, color = c.accentGlow)
+                                        Spacer(Modifier.height(4.dp))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -344,6 +383,7 @@ fun CertificatesScreen(
     courses: List<Course>,
     lessonAttendanceList: List<LessonAttendance> = emptyList(),
     validationResult: Pair<Boolean, CertificateValidation?>?,
+    platformConfig: PlatformConfig = PlatformConfig(),
     onIssueEligible: (Course) -> Unit,
     onVerifyCode: (String) -> Unit,
     profile: UserProfile? = null,
@@ -351,6 +391,7 @@ fun CertificatesScreen(
 ) {
     val c = MaterialTheme.futureColors
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     var codeInput by remember { mutableStateOf("") }
     var pdfMessage by remember { mutableStateOf<String?>(null) }
 
@@ -581,14 +622,29 @@ fun CertificatesScreen(
                                         }
                                     }
                                     Spacer(Modifier.height(12.dp))
+                                    val matchingSyllabus = courses.firstOrNull { it.id == cert.courseId }?.syllabus.orEmpty()
                                     FuturePrimaryButton(
-                                        text = "Visualizar / Baixar PDF",
+                                        text = "Visualizar / Baixar PDF (QR + Verso)",
                                         leadingIcon = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         onClick = {
-                                            val res = CertificatePdfGenerator.generateAndSharePdf(context, cert)
-                                            pdfMessage = if (res.isSuccess) "PDF gerado com sucesso!" else "Erro ao gerar PDF: ${res.exceptionOrNull()?.localizedMessage}"
+                                            val res = CertificatePdfGenerator.generateAndSharePdf(
+                                                context = context,
+                                                certificate = cert,
+                                                platformConfig = platformConfig,
+                                                syllabus = matchingSyllabus
+                                            )
+                                            pdfMessage = if (res.isSuccess) "PDF oficial com QR Code e Conteúdo Programático gerado!" else "Erro ao gerar PDF: ${res.exceptionOrNull()?.localizedMessage}"
                                         },
                                         modifier = Modifier.testTag("download_pdf_${cert.id}")
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    FutureOutlinedButton(
+                                        text = "Validar Online (QR Web)",
+                                        onClick = {
+                                            val url = CertificatePdfGenerator.buildValidationUrl(cert.validationCode, platformConfig.publicWebUrl)
+                                            runCatching { uriHandler.openUri(url) }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                             }

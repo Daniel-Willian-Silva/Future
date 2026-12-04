@@ -9,10 +9,13 @@ import com.example.core.SystemErrorCategory
 import com.example.core.handleFirestoreError
 import com.example.domain.model.Assessment
 import com.example.domain.model.Course
+import com.example.domain.model.CourseReview
 import com.example.domain.model.FeedComment
 import com.example.domain.model.FeedPost
 import com.example.domain.model.LessonContent
 import com.example.domain.model.LessonContentType
+import com.example.domain.model.LessonQuestion
+import com.example.domain.model.PlatformConfig
 import com.example.domain.model.SubscriptionPlan
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -318,4 +321,40 @@ class CatalogRepository(
             Result.failure(e)
         }
     }
+
+    fun observePlatformConfig(): Flow<PlatformConfig> = flow {
+        requireUserId()
+        emitAll(
+            db.collection("platform_config").document("settings")
+                .snapshots()
+                .map { snap ->
+                    snap.toObject(PlatformConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?: PlatformConfig()
+                }
+                .catch { error ->
+                    val fe = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fe == null && error is CancellationException) throw error
+                    emit(PlatformConfig())
+                }
+        )
+    }
+
+    fun observeCourseReviews(courseId: String): Flow<List<CourseReview>> =
+        db.collection("courses").document(courseId).collection("reviews")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(CourseReview::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+            }
+
+    fun observeLessonQuestions(courseId: String, lessonId: String): Flow<List<LessonQuestion>> =
+        db.collection("courses").document(courseId).collection("lesson_questions")
+            .whereEqualTo("lessonId", lessonId)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(LessonQuestion::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
 }

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -36,12 +37,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.LocalOffer
+import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material.icons.outlined.ZoomIn
@@ -97,11 +103,15 @@ import com.example.core.safeEnumValueOf
 import com.example.core.validateAndPrepareImage
 import com.example.data.repository.AdminRepository
 import com.example.domain.model.BillingCycle
+import com.example.domain.model.BillingMode
+import com.example.domain.model.Coupon
 import com.example.domain.model.Course
 import com.example.domain.model.CourseCategory
 import com.example.domain.model.FeedPost
 import com.example.domain.model.NotificationCategory
 import com.example.domain.model.OrderStatus
+import com.example.domain.model.PlatformConfig
+import com.example.domain.model.RefundStatus
 import com.example.domain.model.ReportStatus
 import com.example.domain.model.ReportType
 import com.example.domain.model.SubscriptionPlan
@@ -118,6 +128,7 @@ import com.example.ui.theme.NeonBorderCard
 import com.example.ui.theme.futureColors
 import com.example.ui.viewmodel.AdminViewModel
 import kotlinx.coroutines.launch
+import kotlin.math.roundToLong
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -152,6 +163,11 @@ fun AdminPanelScreen(
     val videoUploadProgress by adminViewModel.videoUploadProgress.collectAsStateWithLifecycle()
     val adminEmails by adminViewModel.adminEmails.collectAsStateWithLifecycle()
     val adminUids by adminViewModel.adminUids.collectAsStateWithLifecycle()
+    val auditLogsList by adminViewModel.auditLogs.collectAsStateWithLifecycle()
+    val couponsList by adminViewModel.coupons.collectAsStateWithLifecycle()
+    val refundRequestsList by adminViewModel.refundRequests.collectAsStateWithLifecycle()
+    val lessonQuestionsList by adminViewModel.lessonQuestions.collectAsStateWithLifecycle()
+    val platformConfig by adminViewModel.platformConfig.collectAsStateWithLifecycle()
 
     LaunchedEffect(statusMessage) {
         statusMessage?.let {
@@ -171,7 +187,9 @@ fun AdminPanelScreen(
         "Chamados",
         "Denúncias",
         "Comunicados",
-        "Logs"
+        "Logs",
+        "Dúvidas",
+        "Config"
     )
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, tabs.lastIndex)) }
 
@@ -577,7 +595,10 @@ fun AdminPanelScreen(
 
                                     Spacer(Modifier.height(8.dp))
 
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         FutureOutlinedButton(
                                             text = "Editar",
                                             onClick = {
@@ -591,6 +612,17 @@ fun AdminPanelScreen(
                                             onClick = { adminViewModel.toggleCoursePublished(course) },
                                             modifier = Modifier.weight(1f)
                                         )
+                                        IconButton(
+                                            enabled = !isBusy,
+                                            onClick = { adminViewModel.duplicateCourse(course) },
+                                            modifier = Modifier.testTag("admin_duplicate_course_${course.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.ContentCopy,
+                                                contentDescription = "Duplicar curso",
+                                                tint = c.accentGlow
+                                            )
+                                        }
                                     }
                                     Spacer(Modifier.height(8.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -886,15 +918,268 @@ fun AdminPanelScreen(
             // TAB 6: FINANCEIRO / PEDIDOS & ASSINATURAS
             // ---------------------------------------------------------
             6 -> {
+                var newCouponCode by remember { mutableStateOf("") }
+                var newCouponPercent by remember { mutableStateOf("10") }
+                var newCouponBrl by remember { mutableStateOf("") }
+                var newCouponMaxUses by remember { mutableStateOf("0") }
+                var showCouponCreator by remember { mutableStateOf(false) }
+
+                fun launchCsvExport(kind: String, subject: String) {
+                    scope.launch {
+                        adminViewModel.exportCsvFile(context, kind)
+                            .onSuccess { uri ->
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/csv"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    putExtra(Intent.EXTRA_SUBJECT, subject)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(share, "Exportar relatório CSV"))
+                            }
+                            .onFailure { err ->
+                                onShowMessage(err.localizedMessage ?: "Falha ao exportar CSV.")
+                            }
+                    }
+                }
+
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     LazyColumn(
                         modifier = Modifier
                             .widthIn(max = 820.dp)
-                            .fillMaxSize(),
+                            .fillMaxSize()
+                            .imePadding(),
                         contentPadding = PaddingValues(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         item {
+                            NeonBorderCard(brightBorder = true) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.Download, contentDescription = null, tint = c.accentGlow)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Exportar Relatórios (CSV)",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = c.textPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FutureOutlinedButton(
+                                        text = "Pedidos (${allOrders.size})",
+                                        onClick = { launchCsvExport("ORDERS", "FUTURE - Relatório de Pedidos") }
+                                    )
+                                    FutureOutlinedButton(
+                                        text = "Alunos (${usersList.size})",
+                                        onClick = { launchCsvExport("USERS", "FUTURE - Relatório de Alunos") }
+                                    )
+                                    FutureOutlinedButton(
+                                        text = "Certificados",
+                                        onClick = { launchCsvExport("CERTIFICATES", "FUTURE - Relatório de Certificados") }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (refundRequestsList.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "Solicitações de Reembolso (${refundRequestsList.size})",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = c.textPrimary
+                                )
+                            }
+                            items(refundRequestsList, key = { it.id }) { req ->
+                                val st = safeEnumValueOf(req.status, RefundStatus.PENDING)
+                                var notes by remember(req.id, req.adminNotes) {
+                                    mutableStateOf(req.adminNotes.orEmpty())
+                                }
+                                NeonBorderCard(brightBorder = st == RefundStatus.PENDING) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = req.courseTitles.joinToString(", ").ifBlank { "Pedido ${req.orderId}" },
+                                                color = c.textPrimary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "${req.userName.ifBlank { req.userId.take(10) }} • ${formatBrlFromCents(req.totalCents)}",
+                                                color = c.accentGlow,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        FutureTagChip(
+                                            label = st.label,
+                                            selected = st == RefundStatus.PENDING,
+                                            accentColor = when (st) {
+                                                RefundStatus.PENDING -> c.warning
+                                                RefundStatus.APPROVED -> c.success
+                                                RefundStatus.REJECTED -> c.error
+                                            }
+                                        )
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("Motivo: ${req.reason}", color = c.textSecondary, style = MaterialTheme.typography.bodySmall)
+                                    if (st == RefundStatus.PENDING) {
+                                        Spacer(Modifier.height(8.dp))
+                                        OutlinedTextField(
+                                            value = notes,
+                                            onValueChange = { notes = it },
+                                            label = { Text("Parecer / observação ao aluno (opcional)") },
+                                            singleLine = true,
+                                            colors = futureTextFieldColors(),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            FutureOutlinedButton(
+                                                text = "Recusar",
+                                                enabled = !isBusy,
+                                                onClick = { adminViewModel.processRefundDecision(req, false, notes) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            FuturePrimaryButton(
+                                                text = "Aprovar Reembolso",
+                                                showArrow = false,
+                                                enabled = !isBusy,
+                                                onClick = { adminViewModel.processRefundDecision(req, true, notes) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    } else if (!req.adminNotes.isNullOrBlank()) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Text("Parecer: ${req.adminNotes}", color = c.textSecondary, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.LocalOffer, contentDescription = null, tint = c.accentGlow)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Cupons (${couponsList.size})", style = MaterialTheme.typography.titleLarge, color = c.textPrimary)
+                                }
+                                FutureTagChip(
+                                    label = if (showCouponCreator) "Fechar" else "+ Novo Cupom",
+                                    selected = showCouponCreator,
+                                    onClick = { showCouponCreator = !showCouponCreator }
+                                )
+                            }
+                        }
+
+                        if (showCouponCreator) {
+                            item {
+                                NeonBorderCard(brightBorder = true) {
+                                    OutlinedTextField(
+                                        value = newCouponCode,
+                                        onValueChange = { newCouponCode = it.uppercase().replace(" ", "").take(40) },
+                                        label = { Text("Código do cupom (ex: FUTURE20) *") },
+                                        singleLine = true,
+                                        colors = futureTextFieldColors(),
+                                        modifier = Modifier.fillMaxWidth().testTag("admin_coupon_code_input")
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(
+                                            value = newCouponPercent,
+                                            onValueChange = { newCouponPercent = it.filter { ch -> ch.isDigit() }.take(2) },
+                                            label = { Text("% Desconto") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true,
+                                            colors = futureTextFieldColors(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedTextField(
+                                            value = newCouponBrl,
+                                            onValueChange = { newCouponBrl = it },
+                                            label = { Text("ou R$ fixo") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            singleLine = true,
+                                            colors = futureTextFieldColors(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedTextField(
+                                            value = newCouponMaxUses,
+                                            onValueChange = { newCouponMaxUses = it.filter { ch -> ch.isDigit() }.take(6) },
+                                            label = { Text("Máx. usos") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true,
+                                            colors = futureTextFieldColors(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    FuturePrimaryButton(
+                                        text = "Salvar Cupom",
+                                        enabled = newCouponCode.trim().length >= 2 && !isBusy,
+                                        onClick = {
+                                            val pct = (newCouponPercent.toLongOrNull() ?: 0L).coerceIn(0L, 95L)
+                                            val fixedDouble = newCouponBrl.trim().replace(",", ".").toDoubleOrNull() ?: 0.0
+                                            val fixedCents = (fixedDouble * 100.0).roundToLong().coerceIn(0L, 1_000_000L)
+                                            val maxUsesVal = (newCouponMaxUses.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+                                            adminViewModel.saveCoupon(
+                                                Coupon(
+                                                    code = newCouponCode,
+                                                    discountPercent = pct,
+                                                    discountCents = fixedCents,
+                                                    maxUses = maxUsesVal,
+                                                    active = true
+                                                )
+                                            )
+                                            newCouponCode = ""
+                                            newCouponBrl = ""
+                                            showCouponCreator = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        items(couponsList, key = { it.id }) { coupon ->
+                            NeonBorderCard(brightBorder = coupon.active) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(coupon.code, color = c.textPrimary, fontWeight = FontWeight.Bold)
+                                        val discountDesc = buildList {
+                                            if (coupon.discountPercent > 0L) add("${coupon.discountPercent}%")
+                                            if (coupon.discountCents > 0L) add(formatBrlFromCents(coupon.discountCents))
+                                        }.joinToString(" ou ")
+                                        val limitDesc = if (coupon.maxUses > 0L) "${coupon.usedCount}/${coupon.maxUses} usos" else "${coupon.usedCount} usos (ilimitado)"
+                                        Text("$discountDesc • $limitDesc", color = c.textSecondary, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Switch(
+                                        checked = coupon.active,
+                                        onCheckedChange = { checked ->
+                                            adminViewModel.saveCoupon(coupon.copy(active = checked))
+                                        }
+                                    )
+                                    IconButton(onClick = { adminViewModel.deleteCoupon(coupon.id) }) {
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Excluir cupom", tint = c.error)
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Spacer(Modifier.height(4.dp))
                             Text("Pedidos (${allOrders.size})", style = MaterialTheme.typography.titleLarge, color = c.textPrimary)
                         }
                         if (allOrders.isEmpty()) {
@@ -1484,9 +1769,11 @@ fun AdminPanelScreen(
             }
 
             // ---------------------------------------------------------
-            // TAB 10: LOGS SANITIZADOS DE ERRO DO SISTEMA
+            // TAB 10: LOGS DO SISTEMA & AUDITORIA ADMIN
             // ---------------------------------------------------------
             10 -> {
+                var showAuditTab by remember { mutableStateOf(false) }
+
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     LazyColumn(
                         modifier = Modifier
@@ -1496,58 +1783,340 @@ fun AdminPanelScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         item {
-                            Text(
-                                text = "Logs (${errorLogsList.size})",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = c.textPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FutureTagChip(
+                                    label = "Erros (${errorLogsList.size})",
+                                    selected = !showAuditTab,
+                                    onClick = { showAuditTab = false }
+                                )
+                                FutureTagChip(
+                                    label = "Auditoria Admin (${auditLogsList.size})",
+                                    selected = showAuditTab,
+                                    onClick = { showAuditTab = true }
+                                )
+                            }
                         }
 
-                        if (systemErrorLogsState is UiState.Loading) {
-                            item { CircularProgressIndicator(color = c.textPrimary) }
-                        } else if (errorLogsList.isEmpty()) {
-                            item {
-                                NeonBorderCard {
-                                    Text("Nenhum erro registrado.", color = c.textSecondary)
+                        if (!showAuditTab) {
+                            if (systemErrorLogsState is UiState.Loading) {
+                                item { CircularProgressIndicator(color = c.textPrimary) }
+                            } else if (errorLogsList.isEmpty()) {
+                                item {
+                                    NeonBorderCard {
+                                        Text("Nenhum erro registrado.", color = c.textSecondary)
+                                    }
+                                }
+                            } else {
+                                items(errorLogsList, key = { it.id }) { log ->
+                                    NeonBorderCard {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            FutureTagChip(label = log.category, selected = true, accentColor = c.warning)
+                                            Text(
+                                                text = formatTimestampPtBr(log.createdAt),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = c.textSecondary
+                                            )
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = log.component.ifBlank { "Sistema" },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = c.textPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = log.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = c.textPrimary
+                                        )
+                                        if (!log.metadata.isNullOrBlank()) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = log.metadata,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = c.textSecondary
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         } else {
-                            items(errorLogsList, key = { it.id }) { log ->
+                            if (auditLogsList.isEmpty()) {
+                                item {
+                                    NeonBorderCard {
+                                        Text("Nenhuma ação administrativa registrada ainda.", color = c.textSecondary)
+                                    }
+                                }
+                            } else {
+                                items(auditLogsList, key = { it.id }) { entry ->
+                                    NeonBorderCard {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            FutureTagChip(label = entry.action, selected = true, accentColor = c.accentGlow)
+                                            Text(
+                                                text = formatTimestampPtBr(entry.createdAt),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = c.textSecondary
+                                            )
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = "${entry.adminEmail} • Alvo: ${entry.targetId}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = c.textPrimary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        if (entry.details.isNotBlank()) {
+                                            Text(
+                                                text = entry.details,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = c.textSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------
+            // TAB 11: DÚVIDAS NAS AULAS (Q&A)
+            // ---------------------------------------------------------
+            11 -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .widthIn(max = 820.dp)
+                            .fillMaxSize()
+                            .imePadding(),
+                        contentPadding = PaddingValues(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (lessonQuestionsList.isEmpty()) {
+                            item {
                                 NeonBorderCard {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Outlined.QuestionAnswer, contentDescription = null, tint = c.accentGlow)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Nenhuma dúvida enviada pelos alunos até agora.", color = c.textSecondary)
+                                    }
+                                }
+                            }
+                        } else {
+                            items(lessonQuestionsList, key = { "${it.courseId}_${it.id}" }) { q ->
+                                var answerDraft by remember(q.id, q.answerText) {
+                                    mutableStateOf(q.answerText.orEmpty())
+                                }
+                                NeonBorderCard(brightBorder = !q.resolved) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        FutureTagChip(label = log.category, selected = true, accentColor = c.warning)
-                                        Text(
-                                            text = formatTimestampPtBr(log.createdAt),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = c.textSecondary
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = q.lessonTitle.ifBlank { "Aula ${q.lessonId}" },
+                                                color = c.textPrimary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "${q.authorName} • ${formatTimestampPtBr(q.createdAt)}",
+                                                color = c.textSecondary,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        FutureTagChip(
+                                            label = if (q.resolved) "Respondida" else "Pendente",
+                                            selected = !q.resolved,
+                                            accentColor = if (q.resolved) c.success else c.warning
                                         )
                                     }
                                     Spacer(Modifier.height(6.dp))
+                                    Text(q.questionText, color = c.textPrimary, style = MaterialTheme.typography.bodyMedium)
+                                    if (!q.answerText.isNullOrBlank()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = "Resposta atual (${q.answeredBy ?: "Equipe FUTURE"}): ${q.answerText}",
+                                            color = c.success,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = answerDraft,
+                                        onValueChange = { answerDraft = it },
+                                        label = { Text(if (q.resolved) "Atualizar resposta" else "Escrever resposta") },
+                                        minLines = 2,
+                                        colors = futureTextFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        FuturePrimaryButton(
+                                            text = if (q.resolved) "Atualizar Resposta" else "Responder & Notificar",
+                                            showArrow = false,
+                                            enabled = answerDraft.trim().length >= 2 && !isBusy,
+                                            onClick = {
+                                                adminViewModel.answerLessonQuestion(
+                                                    question = q,
+                                                    answerText = answerDraft,
+                                                    responderName = adminProfile?.fullName ?: "Equipe FUTURE"
+                                                )
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(onClick = { adminViewModel.deleteLessonQuestion(q.courseId, q.id) }) {
+                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remover dúvida", tint = c.error)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------
+            // TAB 12: CONFIGURAÇÕES INSTITUCIONAIS & COBRANÇA
+            // ---------------------------------------------------------
+            12 -> {
+                var selectedMode by remember(platformConfig) { mutableStateOf(platformConfig.parsedBillingMode) }
+                var instName by remember(platformConfig) { mutableStateOf(platformConfig.institutionName) }
+                var instCnpj by remember(platformConfig) { mutableStateOf(platformConfig.institutionCnpj.orEmpty()) }
+                var webUrl by remember(platformConfig) { mutableStateOf(platformConfig.publicWebUrl) }
+                var supportMail by remember(platformConfig) { mutableStateOf(platformConfig.supportEmail) }
+                var dpoMail by remember(platformConfig) { mutableStateOf(platformConfig.dpoEmail) }
+
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .widthIn(max = 820.dp)
+                            .fillMaxSize()
+                            .imePadding(),
+                        contentPadding = PaddingValues(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item {
+                            NeonBorderCard(brightBorder = true) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.Settings, contentDescription = null, tint = c.accentGlow)
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = log.component.ifBlank { "Sistema" },
-                                        style = MaterialTheme.typography.labelLarge,
+                                        text = "Modo de Cobrança & Play Store",
+                                        style = MaterialTheme.typography.titleMedium,
                                         color = c.textPrimary,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Text(
-                                        text = log.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = c.textPrimary
-                                    )
-                                    if (!log.metadata.isNullOrBlank()) {
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(
-                                            text = log.metadata,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = c.textSecondary
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    BillingMode.entries.forEach { mode ->
+                                        FutureTagChip(
+                                            label = mode.label,
+                                            selected = selectedMode == mode,
+                                            onClick = { selectedMode = mode }
                                         )
                                     }
                                 }
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = selectedMode.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.textSecondary
+                                )
+                            }
+                        }
+
+                        item {
+                            NeonBorderCard {
+                                Text(
+                                    text = "Dados Institucionais (Certificados & LGPD)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = c.textPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = instName,
+                                    onValueChange = { instName = it.take(160) },
+                                    label = { Text("Razão Social / Nome da Instituição *") },
+                                    singleLine = true,
+                                    colors = futureTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = instCnpj,
+                                    onValueChange = { instCnpj = it.take(32) },
+                                    label = { Text("CNPJ (exibido no certificado)") },
+                                    placeholder = { Text("00.000.000/0001-00", color = c.textMuted) },
+                                    singleLine = true,
+                                    colors = futureTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = webUrl,
+                                    onValueChange = { webUrl = it.take(300) },
+                                    label = { Text("URL pública (Hosting / Validação QR)") },
+                                    singleLine = true,
+                                    colors = futureTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = supportMail,
+                                    onValueChange = { supportMail = it.take(160) },
+                                    label = { Text("E-mail de suporte") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                    colors = futureTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = dpoMail,
+                                    onValueChange = { dpoMail = it.take(160) },
+                                    label = { Text("E-mail do Encarregado LGPD (DPO)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                    colors = futureTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                FuturePrimaryButton(
+                                    text = "Salvar Configurações",
+                                    enabled = instName.trim().length >= 2 && !isBusy,
+                                    onClick = {
+                                        adminViewModel.savePlatformConfig(
+                                            PlatformConfig(
+                                                billingMode = selectedMode.name,
+                                                institutionName = instName.trim(),
+                                                institutionCnpj = instCnpj.trim().takeIf { it.isNotBlank() },
+                                                publicWebUrl = webUrl.trim(),
+                                                supportEmail = supportMail.trim(),
+                                                dpoEmail = dpoMail.trim()
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("admin_save_platform_config_button")
+                                )
                             }
                         }
                     }

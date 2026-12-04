@@ -1288,6 +1288,8 @@ fun ProfileScreen(
     profile: UserProfile?,
     isAdmin: Boolean,
     isGoogleOnlyAdminNotice: Boolean = false,
+    platformConfig: com.example.domain.model.PlatformConfig = com.example.domain.model.PlatformConfig(),
+    onRequestParentalConsentLink: ((Result<String>) -> Unit) -> Unit = {},
     onSaveProfile: (UserProfile) -> Unit,
     onOpenAdmin: () -> Unit,
     onOpenReport: () -> Unit = {},
@@ -1296,6 +1298,9 @@ fun ProfileScreen(
 ) {
     val c = MaterialTheme.futureColors
     val context = LocalContext.current
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    @Suppress("DEPRECATION")
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
     if (profile == null) {
@@ -1311,6 +1316,8 @@ fun ProfileScreen(
     var guardianEmail by remember(profile.userId, profile.guardianEmail) { mutableStateOf(profile.guardianEmail.orEmpty()) }
     var guardianConsent by remember(profile.userId, profile.guardianConsentAccepted) { mutableStateOf(profile.guardianConsentAccepted) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var parentalLinkUrl by remember { mutableStateOf<String?>(null) }
+    var parentalBusy by remember { mutableStateOf(false) }
     var photoBusy by remember { mutableStateOf(false) }
     var showPolicyDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -1483,6 +1490,16 @@ fun ProfileScreen(
                                     Text("Supervisão de Responsável Legal", color = c.textPrimary, style = MaterialTheme.typography.labelLarge)
                                 }
                                 Spacer(Modifier.height(8.dp))
+                                FutureTagChip(
+                                    label = if (profile.parentalConsentVerified) {
+                                        "Autorização Verificada por Link ✓"
+                                    } else {
+                                        "Validação Online do Responsável Pendente"
+                                    },
+                                    selected = profile.parentalConsentVerified,
+                                    accentColor = if (profile.parentalConsentVerified) c.success else c.warning
+                                )
+                                Spacer(Modifier.height(8.dp))
                                 OutlinedTextField(
                                     value = guardianName,
                                     onValueChange = { guardianName = it },
@@ -1516,6 +1533,40 @@ fun ProfileScreen(
                                         color = c.textSecondary,
                                         fontSize = 12.sp
                                     )
+                                }
+                                if (!profile.parentalConsentVerified) {
+                                    Spacer(Modifier.height(8.dp))
+                                    FutureOutlinedButton(
+                                        text = if (parentalBusy) "Gerando link..." else "Gerar Link para o Responsável Aprovar",
+                                        enabled = !parentalBusy,
+                                        onClick = {
+                                            parentalBusy = true
+                                            onRequestParentalConsentLink { res ->
+                                                parentalBusy = false
+                                                res.onSuccess { link ->
+                                                    parentalLinkUrl = link
+                                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(link))
+                                                    val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(android.content.Intent.EXTRA_SUBJECT, "Autorização de Responsável FUTURE")
+                                                        putExtra(android.content.Intent.EXTRA_TEXT, "Olá! Confirme a supervisão da conta na FUTURE pelo link: $link")
+                                                    }
+                                                    runCatching {
+                                                        context.startActivity(android.content.Intent.createChooser(share, "Enviar link ao responsável"))
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    parentalLinkUrl?.let { link ->
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = "Link copiado: $link",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = c.accentGlow
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1560,6 +1611,7 @@ fun ProfileScreen(
             }
 
             item {
+                val baseWeb = platformConfig.publicWebUrl.trim().trimEnd('/').ifBlank { "https://future-3ccdc.web.app" }
                 NeonBorderCard {
                     Text("Conta", style = MaterialTheme.typography.titleMedium, color = c.textPrimary, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
@@ -1568,6 +1620,18 @@ fun ProfileScreen(
                         text = "Privacidade e LGPD",
                         onClick = { showPolicyDialog = true },
                         modifier = Modifier.fillMaxWidth().testTag("profile_lgpd_button")
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    FutureOutlinedButton(
+                        text = "Privacidade, Termos & Reembolso (Web)",
+                        onClick = { runCatching { uriHandler.openUri("$baseWeb/privacidade.html") } },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    FutureOutlinedButton(
+                        text = "Solicitar Exclusão na Web (Play Policy)",
+                        onClick = { runCatching { uriHandler.openUri("$baseWeb/excluir-conta.html") } },
+                        modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(10.dp))
                     FutureOutlinedButton(
@@ -1590,7 +1654,10 @@ fun ProfileScreen(
     }
 
     if (showPolicyDialog) {
-        LgpdPolicyDialog(onDismiss = { showPolicyDialog = false })
+        LgpdPolicyDialog(
+            onDismiss = { showPolicyDialog = false },
+            publicWebUrl = platformConfig.publicWebUrl
+        )
     }
 
     if (showDeleteConfirm) {

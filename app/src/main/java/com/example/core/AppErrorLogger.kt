@@ -1,9 +1,12 @@
 package com.example.core
 
 import android.content.Context
+import android.os.Bundle
 import com.example.R
 import com.google.firebase.Firebase
+import com.google.firebase.analytics.FirebaseAnalytics
 import com.google.firebase.auth.auth
+import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CoroutineScope
@@ -23,8 +26,8 @@ enum class SystemErrorCategory(val label: String) {
 }
 
 /**
- * Registra falhas técnicas no Firestore (`system_error_logs`) removendo qualquer dado sensível
- * (e-mails, tokens, senhas, CPFs, telefones e parâmetros de query URL) antes da gravação.
+ * Registra falhas técnicas no Firestore (`system_error_logs`), envia eventos sanitizados ao Crashlytics
+ * e registra telemetria anônima no Firebase Analytics sem expor dados pessoais (LGPD).
  */
 object AppErrorLogger {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -43,6 +46,25 @@ object AppErrorLogger {
             .take(maxLen)
     }
 
+    fun configureTelemetryUser(uid: String?) {
+        runCatching {
+            val crashlytics = FirebaseCrashlytics.getInstance()
+            crashlytics.setCrashlyticsCollectionEnabled(true)
+            crashlytics.setUserId(uid.orEmpty())
+        }
+    }
+
+    fun logAnalyticsEvent(context: Context, eventName: String, params: Map<String, String> = emptyMap()) {
+        runCatching {
+            val bundle = Bundle().apply {
+                params.forEach { (k, v) ->
+                    putString(k.take(40), sanitizeErrorText(v, 100))
+                }
+            }
+            FirebaseAnalytics.getInstance(context.applicationContext).logEvent(eventName.take(40), bundle)
+        }
+    }
+
     fun logError(
         context: Context,
         category: SystemErrorCategory,
@@ -55,6 +77,12 @@ object AppErrorLogger {
         val cleanMeta = metadata?.let { sanitizeErrorText(it, 240) }?.takeIf { it.isNotBlank() }
 
         SecurityLogger.w("AppErrorLogger", "[${category.name}] $cleanComponent: $cleanDesc")
+
+        runCatching {
+            val crashlytics = FirebaseCrashlytics.getInstance()
+            crashlytics.log("[${category.name}] $cleanComponent: $cleanDesc")
+            crashlytics.recordException(IllegalStateException("$cleanComponent: $cleanDesc"))
+        }
 
         val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull() ?: return
         if (uid.isBlank()) return

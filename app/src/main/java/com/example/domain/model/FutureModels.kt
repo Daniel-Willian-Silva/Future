@@ -148,6 +148,27 @@ enum class ReportStatus(val label: String) {
     RESOLVED("Resolvida")
 }
 
+enum class BillingMode(val label: String, val description: String) {
+    ASAAS_DIRECT(
+        "Asaas Direto (PIX / Cartão / Boleto)",
+        "Checkout completo via backend Asaas com PIX instantâneo, boleto e cartão."
+    ),
+    PLAY_BILLING(
+        "Google Play Billing",
+        "Compras e assinaturas processadas nativamente pelo faturamento da Google Play."
+    ),
+    CONSUMPTION_ONLY(
+        "Catálogo / Assinante Externo",
+        "Modo leitor para Play Store: oculta compra no app e libera cursos já adquiridos ou liberados pelo Admin."
+    )
+}
+
+enum class RefundStatus(val label: String) {
+    PENDING("Em Análise"),
+    APPROVED("Reembolso Aprovado"),
+    REJECTED("Recusado")
+}
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
@@ -162,6 +183,8 @@ data class UserProfile(
     val guardianName: String? = null,
     val guardianEmail: String? = null,
     val guardianConsentAccepted: Boolean = false,
+    val parentalConsentVerified: Boolean = false,
+    val parentalVerifiedAt: Timestamp? = null,
     val termsAccepted: Boolean = false,
     val privacyAccepted: Boolean = false,
     val notificationsEnabled: Boolean = true,
@@ -225,6 +248,9 @@ data class Course(
     val published: Boolean = true,
     val coverKey: String = "img_feed_hardware",
     val coverImageUrl: String? = null,
+    val playProductId: String? = null,
+    val ratingAverage: Double = 0.0,
+    val ratingCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -267,6 +293,9 @@ data class Course(
         "published" to published,
         "coverKey" to coverKey,
         "coverImageUrl" to coverImageUrl?.takeIf { it.isNotBlank() },
+        "playProductId" to playProductId?.trim()?.takeIf { it.isNotBlank() },
+        "ratingAverage" to ratingAverage,
+        "ratingCount" to ratingCount,
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     ).filterValues { it != null } as Map<String, Any>
@@ -320,16 +349,19 @@ data class AssessmentQuestion(
     val type: String = QuestionType.MULTIPLE_CHOICE.name,
     val options: List<String> = emptyList(),
     val correctIndex: Long = 0L,
-    val points: Long = 20L
+    val points: Long = 20L,
+    val explanation: String? = null
 ) {
+    @Suppress("UNCHECKED_CAST")
     fun toMap(): Map<String, Any> = mapOf(
         "id" to id,
         "prompt" to prompt,
         "type" to type,
         "options" to options,
         "correctIndex" to correctIndex,
-        "points" to points
-    )
+        "points" to points,
+        "explanation" to explanation?.trim()?.takeIf { it.isNotBlank() }
+    ).filterValues { it != null } as Map<String, Any>
 }
 
 @Keep
@@ -345,6 +377,8 @@ data class Assessment(
     val maxAttempts: Long = 3L,
     val allowEssay: Boolean = false,
     val essayPrompt: String? = null,
+    val shuffleQuestions: Boolean = false,
+    val cooldownHours: Long = 0L,
     val questions: List<AssessmentQuestion> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -360,6 +394,8 @@ data class Assessment(
         "maxAttempts" to maxAttempts,
         "allowEssay" to allowEssay,
         "essayPrompt" to essayPrompt?.takeIf { it.isNotBlank() },
+        "shuffleQuestions" to shuffleQuestions,
+        "cooldownHours" to cooldownHours.coerceIn(0L, 720L),
         "questions" to questions.take(25).map { it.toMap() },
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
@@ -420,9 +456,11 @@ data class SubscriptionPlan(
     val benefits: List<String> = emptyList(),
     val maxCourses: Long = 50L,
     val active: Boolean = true,
+    val playProductId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    @Suppress("UNCHECKED_CAST")
     fun toCreateMap(): Map<String, Any> = mapOf(
         "name" to name,
         "description" to description,
@@ -431,9 +469,10 @@ data class SubscriptionPlan(
         "benefits" to benefits.take(15),
         "maxCourses" to maxCourses,
         "active" to active,
+        "playProductId" to playProductId?.trim()?.takeIf { it.isNotBlank() },
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
-    )
+    ).filterValues { it != null } as Map<String, Any>
 }
 
 @Keep
@@ -444,6 +483,8 @@ data class Order(
     val courseIds: List<String> = emptyList(),
     val courseTitles: List<String> = emptyList(),
     val totalCents: Long = 0L,
+    val couponCode: String? = null,
+    val discountCents: Long = 0L,
     val paymentMethod: String = PaymentMethod.PIX.name,
     val status: String = OrderStatus.PENDING.name,
     val gatewayCustomerId: String? = null,
@@ -463,6 +504,8 @@ data class Order(
         "courseIds" to courseIds,
         "courseTitles" to courseTitles,
         "totalCents" to totalCents,
+        "couponCode" to couponCode?.trim()?.uppercase()?.takeIf { it.isNotBlank() },
+        "discountCents" to discountCents.coerceAtLeast(0L),
         "paymentMethod" to paymentMethod,
         "status" to status,
         "gatewayCustomerId" to gatewayCustomerId,
@@ -756,6 +799,132 @@ data class SystemErrorLog(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class PlatformConfig(
+    @DocumentId val id: String = "settings",
+    val billingMode: String = BillingMode.ASAAS_DIRECT.name,
+    val institutionName: String = "FUTURE Educação e Tecnologia",
+    val institutionCnpj: String? = null,
+    val publicWebUrl: String = "https://future-3ccdc.web.app",
+    val supportEmail: String = "suporte@future-3ccdc.web.app",
+    val dpoEmail: String = "privacidade@future-3ccdc.web.app",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val parsedBillingMode: BillingMode
+        get() = runCatching { BillingMode.valueOf(billingMode) }.getOrDefault(BillingMode.ASAAS_DIRECT)
+
+    @Suppress("UNCHECKED_CAST")
+    fun toSaveMap(): Map<String, Any> = mapOf(
+        "billingMode" to parsedBillingMode.name,
+        "institutionName" to institutionName.trim().take(160).ifBlank { "FUTURE Educação e Tecnologia" },
+        "institutionCnpj" to institutionCnpj?.trim()?.take(32)?.takeIf { it.isNotBlank() },
+        "publicWebUrl" to publicWebUrl.trim().trimEnd('/').take(300).ifBlank { "https://future-3ccdc.web.app" },
+        "supportEmail" to supportEmail.trim().take(160).ifBlank { "suporte@future-3ccdc.web.app" },
+        "dpoEmail" to dpoEmail.trim().take(160).ifBlank { "privacidade@future-3ccdc.web.app" },
+        "updatedAt" to FieldValue.serverTimestamp()
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Coupon(
+    @DocumentId val id: String = "",
+    val code: String = "",
+    val discountPercent: Long = 0L,
+    val discountCents: Long = 0L,
+    val active: Boolean = true,
+    val maxUses: Long = 0L,
+    val usedCount: Long = 0L,
+    val expiresAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun isCurrentlyValid(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (!active) return false
+        if (expiresAtMillis > 0L && nowMillis > expiresAtMillis) return false
+        if (maxUses > 0L && usedCount >= maxUses) return false
+        return discountPercent > 0L || discountCents > 0L
+    }
+
+    fun calculateDiscountCents(subtotalCents: Long): Long {
+        if (subtotalCents <= 0L) return 0L
+        val pctDiscount = if (discountPercent > 0L) {
+            (subtotalCents * discountPercent.coerceIn(0L, 95L)) / 100L
+        } else 0L
+        return maxOf(pctDiscount, discountCents).coerceIn(0L, subtotalCents)
+    }
+
+    fun toCreateMap(): Map<String, Any> = mapOf(
+        "code" to code.trim().uppercase(),
+        "discountPercent" to discountPercent.coerceIn(0L, 95L),
+        "discountCents" to discountCents.coerceIn(0L, 1_000_000L),
+        "active" to active,
+        "maxUses" to maxUses.coerceAtLeast(0L),
+        "usedCount" to usedCount.coerceAtLeast(0L),
+        "expiresAtMillis" to expiresAtMillis.coerceAtLeast(0L),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CourseReview(
+    @DocumentId val id: String = "",
+    val courseId: String = "",
+    val userId: String = "",
+    val authorName: String = "",
+    val rating: Long = 5L,
+    val comment: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class LessonQuestion(
+    @DocumentId val id: String = "",
+    val courseId: String = "",
+    val lessonId: String = "",
+    val lessonTitle: String = "",
+    val userId: String = "",
+    val authorName: String = "",
+    val questionText: String = "",
+    val answerText: String? = null,
+    val answeredBy: String? = null,
+    val resolved: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RefundRequest(
+    @DocumentId val id: String = "",
+    val orderId: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val totalCents: Long = 0L,
+    val courseTitles: List<String> = emptyList(),
+    val reason: String = "",
+    val status: String = RefundStatus.PENDING.name,
+    val adminNotes: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AdminAuditLog(
+    @DocumentId val id: String = "",
+    val adminEmail: String = "",
+    val action: String = "",
+    val targetId: String = "",
+    val details: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
 fun calculateCourseCertificateProgressPercent(
     totalCourseAttendedSeconds: Long,
     requiredCourseMinutes: Long
@@ -785,4 +954,11 @@ fun formatWorkloadMinutesFull(totalMinutes: Long): String {
         m == 0L -> if (h == 1L) "1 hora" else "$h horas"
         else -> "${h}h ${m}min"
     }
+}
+
+fun isOrderEligibleFor7DayRefund(order: Order, nowMillis: Long = System.currentTimeMillis()): Boolean {
+    if (order.status != OrderStatus.CONFIRMED.name) return false
+    val createdMs = order.createdAt?.toDate()?.time ?: return false
+    val sevenDaysMs = 7L * 24L * 3600L * 1000L
+    return (nowMillis - createdMs) in 0L..sevenDaysMs
 }

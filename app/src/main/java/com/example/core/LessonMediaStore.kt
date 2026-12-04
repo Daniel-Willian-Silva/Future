@@ -447,4 +447,167 @@ object LessonMediaStore {
             else -> "mp4"
         }
     }
+
+    /**
+     * Tenta enviar para o Firebase Cloud Storage (streaming rápido até 500 MB).
+     * Se o Storage ainda não tiver sido ativado no Console Firebase, faz fallback transparente para blocos no Firestore.
+     */
+    suspend fun uploadLessonMediaPreferred(
+        context: Context,
+        db: FirebaseFirestore,
+        courseId: String,
+        lessonId: String,
+        kind: String,
+        uri: Uri,
+        onProgress: (Float) -> Unit = {}
+    ): Result<String> {
+        if (!InputSecurity.isSafeFirestoreId(courseId) || !InputSecurity.isSafeFirestoreId(lessonId)) {
+            return Result.failure(IllegalArgumentException("Identificador de curso ou aula inválido."))
+        }
+        val normalizedKind = if (kind.equals("PDF", ignoreCase = true)) "PDF" else "VIDEO"
+        val mediaId = "${if (normalizedKind == "PDF") "pdf" else "vid"}_${System.currentTimeMillis()}"
+        val fallbackName = if (normalizedKind == "PDF") "apostila.pdf" else "videoaula.mp4"
+        val (fileName, knownTotalBytes) = queryFileNameAndSize(context, uri, fallbackName)
+        val detectedMime = context.contentResolver.getType(uri)?.trim()?.take(80)
+        val mimeType = if (normalizedKind == "PDF") "application/pdf"
+        else detectedMime?.takeIf { it.startsWith("video/", ignoreCase = true) } ?: "video/mp4"
+        val ext = extensionForMime(mimeType, normalizedKind.lowercase(Locale.US))
+
+        val storageResult = runCatching {
+            val storage = com.google.firebase.storage.FirebaseStorage.getInstance()
+            val storagePath = "lesson_media/$courseId/$lessonId/$mediaId.$ext"
+            val ref = storage.reference.child(storagePath)
+            val metadata = com.google.firebase.storage.StorageMetadata.Builder()
+                .setContentType(mimeType)
+                .build()
+            val uploadTask = ref.putFile(uri, metadata)
+            uploadTask.addOnProgressListener { snap ->
+                val total = snap.totalByteCount.takeIf { it > 0L } ?: knownTotalBytes ?: 1L
+                val frac = (snap.bytesTransferred.toDouble() / total.toDouble()).toFloat().coerceIn(0.02f, 0.96f)
+                onProgress(frac)
+            }
+            val snap = uploadTask.await()
+            val downloadUrl = ref.downloadUrl.await().toString()
+            val byteSize = snap.totalByteCount.takeIf { it > 0L } ?: knownTotalBytes ?: 1L
+            db.collection("courses").document(courseId)
+                .collection("lesson_contents").document(lessonId)
+                .collection("lesson_media").document(mediaId)
+                .set(
+                    mapOf(
+                        "courseId" to courseId,
+                        "lessonId" to lessonId,
+                        "mediaId" to mediaId,
+                        "kind" to normalizedKind,
+                        "mimeType" to mimeType,
+                        "fileName" to fileName,
+                        "byteSize" to byteSize,
+                        "chunkCount" to 0L,
+                        "storageUrl" to downloadUrl,
+                        "storagePath" to storagePath,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            onProgress(1f)
+            downloadUrl
+        }
+
+        if (storageResult.isSuccess) {
+            return storageResult
+        }
+
+        return uploadLessonMediaToFirestore(
+            context = context,
+            db = db,
+            courseId = courseId,
+            lessonId = lessonId,
+            kind = kind,
+            uri = uri,
+            onProgress = onProgress
+        )
+    }
+
+    private fun offlineDir(context: Context): File =
+        File(context.applicationContext.filesDir, "offline_lessons").apply { mkdirs() }
+
+    private fun offlineKey(courseId: String, lessonId: String, kind: String): String {
+        val ext = if (kind.equals("PDF", ignoreCase = true)) "pdf" else "mp4"
+        return "${courseId}_${lessonId}_${kind.lowercase(Locale.US)}.$ext"
+            .replace(Regex("[^a-zA-Z0-9._\\-]"), "_")
+    }
+
+    fun getOfflineFile(context: Context, courseId: String, lessonId: String, kind: String): File? {
+        val file = File(offlineDir(context), offlineKey(courseId, lessonId, kind))
+        return file.takeIf { it.exists() && it.length() > 0L }
+    }
+
+    fun removeOfflineFile(context: Context, courseId: String, lessonId: String, kind: String): Boolean {
+        val file = File(offlineDir(context), offlineKey(courseId, lessonId, kind))
+        return !file.exists() || file.delete()
+    }
+
+    suspend fun downloadForOffline(
+        context: Context,
+        db: FirebaseFirestore,
+        courseId: String,
+        lessonId: String,
+        kind: String,
+        mediaUrl: String,
+        onProgress: (Float) -> Unit = {}
+    ): Result<File> {
+        val destFile = File(offlineDir(context), offlineKey(courseId, lessonId, kind))
+        val internalRef = InputSecurity.parseInternalLessonMediaRef(mediaUrl)
+        if (internalRef != null) {
+            val resolved = resolveLessonMediaFile(context, db, mediaUrl, onProgress)
+            return resolved.mapCatching { media ->
+                withContext(Dispatchers.IO) {
+                    media.file.copyTo(destFile, overwrite = true)
+                    destFile
+                }
+            }
+        }
+        if (!InputSecurity.isSafeHttpsUrl(mediaUrl)) {
+            return Result.failure(IllegalArgumentException("URL da mídia inválida para modo offline."))
+        }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                onProgress(0.05f)
+                val client = okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+                    .build()
+                val req = okhttp3.Request.Builder().url(mediaUrl).build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        error("Erro ao baixar arquivo offline (HTTP ${resp.code}).")
+                    }
+                    val body = resp.body ?: error("Resposta de mídia vazia.")
+                    val total = body.contentLength()
+                    val tempFile = File(offlineDir(context), "${destFile.name}.tmp")
+                    FileOutputStream(tempFile).use { fos ->
+                        body.byteStream().use { input ->
+                            val buf = ByteArray(16_384)
+                            var copied = 0L
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                fos.write(buf, 0, read)
+                                copied += read
+                                if (total > 0L) {
+                                    onProgress((copied.toFloat() / total.toFloat()).coerceIn(0.05f, 0.99f))
+                                }
+                            }
+                        }
+                    }
+                    if (destFile.exists()) destFile.delete()
+                    if (!tempFile.renameTo(destFile)) {
+                        tempFile.copyTo(destFile, overwrite = true)
+                        tempFile.delete()
+                    }
+                    onProgress(1f)
+                    destFile
+                }
+            }
+        }
+    }
 }

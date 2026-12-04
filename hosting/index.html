@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FUTURE — Portal Oficial &amp; Validação</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <a class="brand-title" href="/">FUTURE</a>
+        <span class="brand-sub">Vision Future of Technology</span>
+      </div>
+      <nav class="nav">
+        <a class="active" href="/">Início</a>
+        <a href="/certificado.html">Validar Certificado</a>
+        <a href="/privacidade.html">Privacidade e Termos</a>
+        <a href="/excluir-conta.html">Excluir Conta</a>
+      </nav>
+    </header>
+
+    <section class="card">
+      <h1>Portal Institucional FUTURE</h1>
+      <p>
+        Bem-vindo ao portal oficial de transparência, LGPD e autenticidade acadêmica da plataforma de cursos livres
+        <strong>FUTURE</strong> (Informática, Administração, Recursos Humanos e Logística).
+      </p>
+      <div class="grid" style="margin-top: 20px;">
+        <div class="card" style="margin-bottom: 0;">
+          <h2 style="margin-top: 0;">Validar Certificado</h2>
+          <p class="muted">
+            Empresas e recrutadores podem confirmar a autenticidade de qualquer certificado emitido pelo aplicativo.
+          </p>
+          <a class="btn" href="/certificado.html">Validar Código</a>
+        </div>
+        <div class="card" style="margin-bottom: 0;">
+          <h2 style="margin-top: 0;">Privacidade (LGPD)</h2>
+          <p class="muted">
+            Consulte nossa Política de Privacidade, Termos de Uso, Proteção a Menores e Política de Reembolso (CDC Art. 49).
+          </p>
+          <a class="btn btn-outline" href="/privacidade.html">Ler Documentos</a>
+        </div>
+        <div class="card" style="margin-bottom: 0;">
+          <h2 style="margin-top: 0;">Exclusão de Conta</h2>
+          <p class="muted">
+            Solicite a exclusão completa da sua conta e dados pessoais vinculados ao aplicativo FUTURE a qualquer momento.
+          </p>
+          <a class="btn btn-outline" href="/excluir-conta.html">Solicitar Exclusão</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 style="margin-top: 0;">Enquadramento Legal — Cursos Livres</h2>
+      <p class="muted">
+        Os cursos oferecidos pela FUTURE enquadram-se na modalidade de <strong>Educação Profissional de Nível Básico (Cursos Livres)</strong>,
+        amparados pela <strong>Lei nº 9.394/1996 (LDB)</strong> e pelo <strong>Decreto nº 5.154/2004</strong>, válidos em todo o território
+        nacional para qualificação profissional, atualização curricular e horas complementares.
+      </p>
+      <p class="muted" id="inst-meta">Instituição: FUTURE Educação Tecnológica — Configure CNPJ e e-mail no Painel Admin.</p>
+    </section>
+
+    <footer class="footer">
+      <span>FUTURE • Educação Profissional</span>
+      <span><a href="/privacidade.html" style="color: #94a3b8;">Política de Privacidade</a></span>
+    </footer>
+  </div>
+
+  <script>
+    fetch("/api/validate-certificate?mode=platform")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && data.ok && data.platform) {
+          const p = data.platform;
+          const parts = [p.institutionName, p.institutionCnpj ? `CNPJ: ${p.institutionCnpj}` : "", p.supportEmail ? `Suporte: ${p.supportEmail}` : ""].filter(Boolean);
+          if (parts.length) {
+            document.getElementById("inst-meta").textContent = parts.join(" • ");
+          }
+        }
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>

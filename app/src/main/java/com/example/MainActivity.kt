@@ -77,8 +77,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.AppCheckHelper
+import com.example.core.AppErrorLogger
 import com.example.core.BiometricAuthHelper
+import com.example.core.FutureFirebaseMessagingService
 import com.example.core.NotificationHelper
+import com.example.core.PlayBillingManager
+import com.example.core.PlayBillingOutcome
 import com.example.core.PreferencesManager
 import com.example.core.UiState
 import com.example.data.remote.PaymentGatewayService
@@ -251,6 +255,7 @@ private fun FutureAppRoot(
                 isResettingSession = true
                 scope.launch {
                     withContext(NonCancellable) {
+                        FutureFirebaseMessagingService.removeCurrentFcmToken(appContext)
                         (context as? FragmentActivity)?.viewModelStore?.clear()
                         delay(150L)
                         prefsManager.clearSensitivePreferences()
@@ -268,6 +273,7 @@ private fun FutureAppRoot(
                 isResettingSession = true
                 scope.launch {
                     withContext(NonCancellable) {
+                        FutureFirebaseMessagingService.removeCurrentFcmToken(appContext)
                         (context as? FragmentActivity)?.viewModelStore?.clear()
                         delay(250L)
                         prefsManager.clearSensitivePreferences()
@@ -384,6 +390,11 @@ private fun AuthenticatedFutureFlow(
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
+
+    LaunchedEffect(user.uid) {
+        AppErrorLogger.configureTelemetryUser(user.uid)
+        FutureFirebaseMessagingService.syncCurrentFcmToken(appContext)
+    }
 
     LaunchedEffect(bannerMessage) {
         bannerMessage?.let { msg ->
@@ -640,7 +651,15 @@ private fun FutureMainNavigation(
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val selectedSubcategory by viewModel.selectedSubcategory.collectAsStateWithLifecycle()
+    val onlyFavoritesFilter by viewModel.onlyFavoritesFilter.collectAsStateWithLifecycle()
     val cartCourseIds by viewModel.cartCourseIds.collectAsStateWithLifecycle()
+    val platformConfig by viewModel.platformConfig.collectAsStateWithLifecycle()
+    val activeBillingMode = platformConfig.parsedBillingMode
+    val favoriteCourseIds by viewModel.favoriteCourseIds.collectAsStateWithLifecycle()
+    val refundRequestsState by viewModel.refundRequestsState.collectAsStateWithLifecycle()
+    val appliedCoupon by viewModel.appliedCoupon.collectAsStateWithLifecycle()
+    val activeLessonQuestions by viewModel.activeLessonQuestions.collectAsStateWithLifecycle()
+    val activeCourseReviews by viewModel.activeCourseReviews.collectAsStateWithLifecycle()
 
     val allCourses = (coursesState as? UiState.Success)?.data.orEmpty()
     val allEnrollments = (enrollmentsState as? UiState.Success)?.data.orEmpty()
@@ -650,10 +669,79 @@ private fun FutureMainNavigation(
     val lessonAttendanceList = (lessonAttendanceState as? UiState.Success)?.data.orEmpty()
     val allNotifications = (notificationsState as? UiState.Success)?.data.orEmpty()
     val unreadNotifCount = allNotifications.count { !it.read }
+    val allRefundRequests = (refundRequestsState as? UiState.Success)?.data.orEmpty()
     val adminTicketsFeed by viewModel.adminTicketsFeed.collectAsStateWithLifecycle()
     val adminReportsFeed by viewModel.adminReportsFeed.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
+    val playBillingManager = remember { PlayBillingManager(appContext) }
+    DisposableEffect(playBillingManager) {
+        onDispose { playBillingManager.release() }
+    }
+
+    val launchPlayCoursePurchase: (com.example.domain.model.Course) -> Unit = { course ->
+        val activity = context as? android.app.Activity
+        val productId = course.playProductId?.trim().orEmpty()
+        if (activity == null) {
+            viewModel.showBanner("Abra o checkout pela tela principal do aplicativo.")
+        } else if (productId.isBlank()) {
+            viewModel.showBanner("Produto Google Play (playProductId) ainda não configurado para este curso.")
+        } else {
+            scope.launch {
+                playBillingManager.launchPurchase(
+                    activity = activity,
+                    productId = productId,
+                    isSubscription = false
+                ) { outcome ->
+                    when (outcome) {
+                        is PlayBillingOutcome.Purchased -> viewModel.verifyAndActivatePlayBillingPurchase(
+                            productId = outcome.productId.ifBlank { productId },
+                            purchaseToken = outcome.purchaseToken,
+                            targetType = "COURSE",
+                            targetId = course.id
+                        )
+                        is PlayBillingOutcome.Pending -> viewModel.showBanner(outcome.message)
+                        is PlayBillingOutcome.Error -> viewModel.showBanner(outcome.message)
+                        is PlayBillingOutcome.Cancelled -> Unit
+                    }
+                }
+            }
+        }
+    }
+
+    val launchPlayPlanPurchase: (com.example.domain.model.SubscriptionPlan) -> Unit = { plan ->
+        val activity = context as? android.app.Activity
+        val productId = plan.playProductId?.trim().orEmpty()
+        if (activity == null) {
+            viewModel.showBanner("Abra os planos pela tela principal do aplicativo.")
+        } else if (productId.isBlank()) {
+            viewModel.showBanner("ID de assinatura Google Play (playProductId) ainda não configurado para este plano.")
+        } else {
+            scope.launch {
+                playBillingManager.launchPurchase(
+                    activity = activity,
+                    productId = productId,
+                    isSubscription = true
+                ) { outcome ->
+                    when (outcome) {
+                        is PlayBillingOutcome.Purchased -> viewModel.verifyAndActivatePlayBillingPurchase(
+                            productId = outcome.productId.ifBlank { productId },
+                            purchaseToken = outcome.purchaseToken,
+                            targetType = "SUBSCRIPTION",
+                            targetId = plan.id
+                        )
+                        is PlayBillingOutcome.Pending -> viewModel.showBanner(outcome.message)
+                        is PlayBillingOutcome.Error -> viewModel.showBanner(outcome.message)
+                        is PlayBillingOutcome.Cancelled -> Unit
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(currentRoute) {
+        AppErrorLogger.logAnalyticsEvent(context, "screen_view", mapOf("screen" to currentRoute))
+    }
 
     var isPortraitVideoPlayback by remember { mutableStateOf(false) }
     LaunchedEffect(currentScreen) {
@@ -896,6 +984,10 @@ private fun FutureMainNavigation(
                             searchQuery = searchQuery,
                             selectedCategory = selectedCategory,
                             selectedSubcategory = selectedSubcategory,
+                            favoriteCourseIds = favoriteCourseIds,
+                            onlyFavorites = onlyFavoritesFilter,
+                            onToggleOnlyFavorites = { viewModel.setOnlyFavoritesFilter(it) },
+                            onToggleFavorite = { viewModel.toggleFavoriteCourse(it) },
                             onSearchChange = { viewModel.setSearchQuery(it) },
                             onSelectCategory = { viewModel.selectCategory(it) },
                             onSelectSubcategory = { viewModel.selectSubcategory(it) },
@@ -912,6 +1004,15 @@ private fun FutureMainNavigation(
                             enrollment = enrollment,
                             subscription = currentSubscription,
                             inCart = courseId in cartCourseIds,
+                            isFavorite = courseId in favoriteCourseIds,
+                            billingMode = activeBillingMode,
+                            reviews = activeCourseReviews,
+                            onOpenReviewsLoad = { cid -> viewModel.openCourseReviews(cid) },
+                            onToggleFavorite = { viewModel.toggleFavoriteCourse(courseId) },
+                            onSubmitReview = { rating, comment ->
+                                viewModel.submitCourseReview(courseId, profile.fullName, rating, comment)
+                            },
+                            onPlayBillingBuy = launchPlayCoursePurchase,
                             onBack = popBack,
                             onAddToCart = { item -> viewModel.addToCart(item.id) },
                             onBuyNow = { item ->
@@ -931,6 +1032,15 @@ private fun FutureMainNavigation(
                             ordersState = ordersState,
                             checkoutFeedback = checkoutFeedback,
                             gatewayConfigured = viewModel.isPaymentGatewayConfigured(),
+                            billingMode = activeBillingMode,
+                            appliedCoupon = appliedCoupon,
+                            refundRequests = allRefundRequests,
+                            onApplyCoupon = { code -> viewModel.applyCouponCode(code) },
+                            onClearCoupon = { viewModel.clearAppliedCoupon() },
+                            onRequestRefund = { order, reason ->
+                                viewModel.requestOrderRefund(order, profile.fullName, reason)
+                            },
+                            onPlayBillingCheckout = launchPlayCoursePurchase,
                             onRemoveFromCart = { viewModel.removeFromCart(it) },
                             onCheckout = { coursesToBuy, cpf, method, card ->
                                 viewModel.checkoutCart(profile, coursesToBuy, cpf, method, card)
@@ -947,6 +1057,8 @@ private fun FutureMainNavigation(
                             plansState = plansState,
                             subscriptionState = subscriptionState,
                             checkoutFeedback = checkoutFeedback,
+                            billingMode = activeBillingMode,
+                            onPlayBillingSubscribe = launchPlayPlanPurchase,
                             onSubscribe = { plan, cpf, method, card ->
                                 viewModel.subscribeToPlan(profile, plan, cpf, method, card)
                             },
@@ -975,12 +1087,19 @@ private fun FutureMainNavigation(
                             lessonState = activeLessonState,
                             lessonProgressList = lessonProgressList,
                             lessonAttendanceList = lessonAttendanceList,
+                            lessonQuestions = activeLessonQuestions,
                             onLoadLesson = { cId, lId -> viewModel.loadProtectedLesson(cId, lId) },
                             onToggleComplete = { courseObj, lId, done, allDone ->
                                 viewModel.markLessonCompleted(courseObj, lId, done, allDone)
                             },
                             onAttendanceHeartbeat = { courseObj, lId, lTitle, delta ->
                                 viewModel.recordAttendanceHeartbeat(courseObj, lId, lTitle, delta)
+                            },
+                            onSavePlaybackPosition = { courseObj, lId, posSec ->
+                                viewModel.updateLessonPlaybackPosition(courseObj, lId, posSec)
+                            },
+                            onAskQuestion = { cId, lId, lTitle, question ->
+                                viewModel.askLessonQuestion(cId, lId, lTitle, profile.fullName, question)
                             },
                             onPortraitVideoActive = { active -> isPortraitVideoPlayback = active },
                             onSelectLesson = { cId, lId -> navigateSingleTop(Routes.lessonPlayer(cId, lId)) },
@@ -1009,6 +1128,7 @@ private fun FutureMainNavigation(
                             courses = allCourses,
                             lessonAttendanceList = lessonAttendanceList,
                             validationResult = validationResult,
+                            platformConfig = platformConfig,
                             onIssueEligible = { course -> viewModel.tryAutoIssueCertificate(course, notifyIfBlocked = true) },
                             onVerifyCode = { code -> viewModel.verifyCertificateCode(code) },
                             profile = profile,
@@ -1063,6 +1183,8 @@ private fun FutureMainNavigation(
                             profile = profile,
                             isAdmin = isAdmin,
                             isGoogleOnlyAdminNotice = isGoogleOnlyAdminNotice,
+                            platformConfig = platformConfig,
+                            onRequestParentalConsentLink = { cb -> viewModel.requestParentalConsentLink(cb) },
                             onSaveProfile = { updated -> viewModel.saveProfile(updated, isNew = false) },
                             onOpenAdmin = { navigateSingleTop(Routes.ADMIN) },
                             onOpenReport = { reportDialogTarget = ReportDialogTarget(type = ReportType.GENERAL) },

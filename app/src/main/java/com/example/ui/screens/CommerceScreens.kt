@@ -61,6 +61,14 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.ConfirmationNumber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import com.example.domain.model.BillingMode
+import com.example.domain.model.Coupon
+import com.example.domain.model.RefundRequest
+import com.example.domain.model.RefundStatus
+import com.example.domain.model.isOrderEligibleFor7DayRefund
 import com.example.core.InputSecurity
 import com.example.core.UiState
 import com.example.core.formatBrlFromCents
@@ -93,6 +101,13 @@ fun CartAndCheckoutScreen(
     ordersState: UiState<List<Order>>,
     checkoutFeedback: CheckoutFeedback,
     gatewayConfigured: Boolean,
+    billingMode: BillingMode = BillingMode.ASAAS_DIRECT,
+    appliedCoupon: Coupon? = null,
+    refundRequests: List<RefundRequest> = emptyList(),
+    onApplyCoupon: (String) -> Unit = {},
+    onClearCoupon: () -> Unit = {},
+    onRequestRefund: (Order, String) -> Unit = { _, _ -> },
+    onPlayBillingCheckout: (Course) -> Unit = {},
     onRemoveFromCart: (String) -> Unit,
     onCheckout: (List<Course>, String, PaymentMethod, CardCheckoutInput?) -> Unit,
     onPollOrder: (Order) -> Unit,
@@ -105,7 +120,13 @@ fun CartAndCheckoutScreen(
     val clipboard = LocalClipboardManager.current
 
     val cartCourses = allCourses.filter { it.id in cartCourseIds }
-    val totalCents = cartCourses.sumOf { it.effectivePriceCents }
+    val subtotalCents = cartCourses.sumOf { it.effectivePriceCents }
+    val discountCents = appliedCoupon?.takeIf { it.isCurrentlyValid() }?.calculateDiscountCents(subtotalCents) ?: 0L
+    val totalCents = (subtotalCents - discountCents).coerceAtLeast(0L)
+
+    var couponInput by remember { mutableStateOf("") }
+    var refundDialogOrder by remember { mutableStateOf<Order?>(null) }
+    var refundReason by remember { mutableStateOf("") }
 
     var cpfCnpj by remember { mutableStateOf("") }
     var selectedMethod by remember { mutableStateOf(PaymentMethod.PIX) }
@@ -143,7 +164,7 @@ fun CartAndCheckoutScreen(
                 )
             }
 
-            if (!gatewayConfigured) {
+            if (!gatewayConfigured && billingMode == BillingMode.ASAAS_DIRECT) {
                 item {
                     NeonBorderCard {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -213,6 +234,57 @@ fun CartAndCheckoutScreen(
                         }
 
                         Spacer(Modifier.height(12.dp))
+                        if (billingMode == BillingMode.ASAAS_DIRECT) {
+                            if (appliedCoupon != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    FutureTagChip(
+                                        label = "Cupom ${appliedCoupon.code} (-${formatBrlFromCents(discountCents)})",
+                                        selected = true,
+                                        accentColor = c.success
+                                    )
+                                    TextButton(onClick = onClearCoupon) {
+                                        Text("Remover", color = c.error)
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = couponInput,
+                                        onValueChange = { couponInput = it.uppercase() },
+                                        label = { Text("Cupom de desconto") },
+                                        leadingIcon = { Icon(Icons.Outlined.ConfirmationNumber, contentDescription = null, tint = c.accentGlow) },
+                                        singleLine = true,
+                                        colors = futureTextFieldColors(),
+                                        modifier = Modifier.weight(1f).testTag("checkout_coupon_input")
+                                    )
+                                    FutureOutlinedButton(
+                                        text = "Aplicar",
+                                        onClick = { onApplyCoupon(couponInput) },
+                                        modifier = Modifier.testTag("checkout_apply_coupon_button")
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
+
+                        if (discountCents > 0L) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Subtotal", style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
+                                Text(formatBrlFromCents(subtotalCents), style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Desconto", style = MaterialTheme.typography.bodyMedium, color = c.success)
+                                Text("-${formatBrlFromCents(discountCents)}", style = MaterialTheme.typography.bodyMedium, color = c.success)
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -228,168 +300,198 @@ fun CartAndCheckoutScreen(
 
                         Spacer(Modifier.height(14.dp))
 
-                        OutlinedTextField(
-                            value = cpfCnpj,
-                            onValueChange = { cpfCnpj = it },
-                            label = { Text("CPF ou CNPJ do pagador") },
-                            placeholder = { Text("Somente números") },
-                            singleLine = true,
-                            colors = futureTextFieldColors(),
-                            modifier = Modifier.fillMaxWidth().testTag("checkout_cpf_input")
-                        )
-
-                        Spacer(Modifier.height(12.dp))
-                        Text("Forma de pagamento", style = MaterialTheme.typography.labelLarge, color = c.textPrimary)
-                        Spacer(Modifier.height(8.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PaymentMethod.entries.forEach { method ->
-                                val selected = selectedMethod == method
-                                val icon = when (method) {
-                                    PaymentMethod.PIX -> Icons.Outlined.QrCode2
-                                    PaymentMethod.CREDIT_CARD -> Icons.Outlined.CreditCard
-                                    PaymentMethod.BOLETO -> Icons.Outlined.ReceiptLong
-                                }
+                        when (billingMode) {
+                            BillingMode.CONSUMPTION_ONLY -> {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (selected) c.primaryCtaBg else c.surfaceElevated,
-                                    border = BorderStroke(1.dp, if (selected) c.primaryCtaBg else c.borderSubtle),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { selectedMethod = method }
-                                        .testTag("pay_method_${method.name}")
+                                    color = c.surfaceElevated,
+                                    border = BorderStroke(1.dp, c.borderSubtle),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Icon(
-                                            icon,
-                                            contentDescription = method.label,
-                                            tint = if (selected) c.textOnPrimaryCta else c.textPrimary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(
-                                            text = when (method) {
-                                                PaymentMethod.PIX -> "PIX"
-                                                PaymentMethod.CREDIT_CARD -> "Cartão"
-                                                PaymentMethod.BOLETO -> "Boleto"
-                                            },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (selected) c.textOnPrimaryCta else c.textPrimary,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    }
+                                    Text(
+                                        text = "Modo Assinante Externo ativo: aquisições são liberadas externamente pela equipe FUTURE.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = c.textSecondary,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
                                 }
                             }
-                        }
-
-                        if (selectedMethod == PaymentMethod.CREDIT_CARD) {
-                            Spacer(Modifier.height(12.dp))
-                            OutlinedTextField(
-                                value = cardHolder,
-                                onValueChange = { cardHolder = it },
-                                label = { Text("Nome impresso no cartão") },
-                                colors = futureTextFieldColors(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = cardNumber,
-                                onValueChange = { cardNumber = it },
-                                label = { Text("Número do cartão") },
-                                colors = futureTextFieldColors(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = cardMonth,
-                                    onValueChange = { cardMonth = it },
-                                    label = { Text("Mês (MM)") },
-                                    singleLine = true,
-                                    colors = futureTextFieldColors(),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = cardYear,
-                                    onValueChange = { cardYear = it },
-                                    label = { Text("Ano") },
-                                    singleLine = true,
-                                    colors = futureTextFieldColors(),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = cardCcv,
-                                    onValueChange = { cardCcv = it },
-                                    label = { Text("CVV") },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    colors = futureTextFieldColors(),
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = cardCep,
-                                    onValueChange = { cardCep = it },
-                                    label = { Text("CEP") },
-                                    singleLine = true,
-                                    colors = futureTextFieldColors(),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = cardAddrNum,
-                                    onValueChange = { cardAddrNum = it },
-                                    label = { Text("Número") },
-                                    singleLine = true,
-                                    colors = futureTextFieldColors(),
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = cardPhone,
-                                onValueChange = { cardPhone = it },
-                                label = { Text("Telefone com DDD") },
-                                singleLine = true,
-                                colors = futureTextFieldColors(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
-                        Spacer(Modifier.height(14.dp))
-
-                        FuturePrimaryButton(
-                            text = when (selectedMethod) {
-                                PaymentMethod.PIX -> "Gerar Cobrança PIX"
-                                PaymentMethod.CREDIT_CARD -> "Pagar com Cartão"
-                                PaymentMethod.BOLETO -> "Gerar Boleto Bancário"
-                            },
-                            enabled = !minorBlocked,
-                            isLoading = checkoutFeedback.isLoading,
-                            onClick = {
-                                val cardInput = if (selectedMethod == PaymentMethod.CREDIT_CARD) {
-                                    CardCheckoutInput(
-                                        holderName = cardHolder,
-                                        number = cardNumber,
-                                        expiryMonth = cardMonth,
-                                        expiryYear = cardYear,
-                                        ccv = cardCcv,
-                                        postalCode = cardCep,
-                                        addressNumber = cardAddrNum,
-                                        phone = cardPhone
+                            BillingMode.PLAY_BILLING -> {
+                                cartCourses.forEach { courseItem ->
+                                    val configured = !courseItem.playProductId.isNullOrBlank()
+                                    FuturePrimaryButton(
+                                        text = if (configured) "Comprar ${courseItem.title} no Google Play" else "${courseItem.title} (Play ID pendente)",
+                                        enabled = !minorBlocked && configured,
+                                        onClick = { onPlayBillingCheckout(courseItem) }
                                     )
-                                } else null
-                                onCheckout(cartCourses, cpfCnpj, selectedMethod, cardInput)
-                            },
-                            modifier = Modifier.testTag("checkout_submit_button")
-                        )
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                            }
+                            BillingMode.ASAAS_DIRECT -> {
+                                OutlinedTextField(
+                                    value = cpfCnpj,
+                                    onValueChange = { cpfCnpj = it },
+                                    label = { Text("CPF ou CNPJ do pagador") },
+                                    placeholder = { Text("Somente números") },
+                                    singleLine = true,
+                                    colors = futureTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth().testTag("checkout_cpf_input")
+                                )
+
+                                Spacer(Modifier.height(12.dp))
+                                Text("Forma de pagamento", style = MaterialTheme.typography.labelLarge, color = c.textPrimary)
+                                Spacer(Modifier.height(8.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    PaymentMethod.entries.forEach { method ->
+                                        val selected = selectedMethod == method
+                                        val icon = when (method) {
+                                            PaymentMethod.PIX -> Icons.Outlined.QrCode2
+                                            PaymentMethod.CREDIT_CARD -> Icons.Outlined.CreditCard
+                                            PaymentMethod.BOLETO -> Icons.Outlined.ReceiptLong
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (selected) c.primaryCtaBg else c.surfaceElevated,
+                                            border = BorderStroke(1.dp, if (selected) c.primaryCtaBg else c.borderSubtle),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable { selectedMethod = method }
+                                                .testTag("pay_method_${method.name}")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Icon(
+                                                    icon,
+                                                    contentDescription = method.label,
+                                                    tint = if (selected) c.textOnPrimaryCta else c.textPrimary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Spacer(Modifier.height(4.dp))
+                                                Text(
+                                                    text = when (method) {
+                                                        PaymentMethod.PIX -> "PIX"
+                                                        PaymentMethod.CREDIT_CARD -> "Cartão"
+                                                        PaymentMethod.BOLETO -> "Boleto"
+                                                    },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = if (selected) c.textOnPrimaryCta else c.textPrimary,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (selectedMethod == PaymentMethod.CREDIT_CARD) {
+                                    Spacer(Modifier.height(12.dp))
+                                    OutlinedTextField(
+                                        value = cardHolder,
+                                        onValueChange = { cardHolder = it },
+                                        label = { Text("Nome impresso no cartão") },
+                                        colors = futureTextFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = cardNumber,
+                                        onValueChange = { cardNumber = it },
+                                        label = { Text("Número do cartão") },
+                                        colors = futureTextFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(
+                                            value = cardMonth,
+                                            onValueChange = { cardMonth = it },
+                                            label = { Text("Mês (MM)") },
+                                            singleLine = true,
+                                            colors = futureTextFieldColors(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedTextField(
+                                            value = cardYear,
+                                            onValueChange = { cardYear = it },
+                                            label = { Text("Ano") },
+                                            singleLine = true,
+                                            colors = futureTextFieldColors(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedTextField(
+                                            value = cardCcv,
+                                            onValueChange = { cardCcv = it },
+                                            label = { Text("CVV") },
+                                            singleLine = true,
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            colors = futureTextFieldColors(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(
+                                            value = cardCep,
+                                            onValueChange = { cardCep = it },
+                                            label = { Text("CEP") },
+                                            singleLine = true,
+                                            colors = futureTextFieldColors(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedTextField(
+                                            value = cardAddrNum,
+                                            onValueChange = { cardAddrNum = it },
+                                            label = { Text("Número") },
+                                            singleLine = true,
+                                            colors = futureTextFieldColors(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = cardPhone,
+                                        onValueChange = { cardPhone = it },
+                                        label = { Text("Telefone com DDD") },
+                                        singleLine = true,
+                                        colors = futureTextFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+
+                                Spacer(Modifier.height(14.dp))
+
+                                FuturePrimaryButton(
+                                    text = when (selectedMethod) {
+                                        PaymentMethod.PIX -> "Gerar Cobrança PIX"
+                                        PaymentMethod.CREDIT_CARD -> "Pagar com Cartão"
+                                        PaymentMethod.BOLETO -> "Gerar Boleto Bancário"
+                                    },
+                                    enabled = !minorBlocked,
+                                    isLoading = checkoutFeedback.isLoading,
+                                    onClick = {
+                                        val cardInput = if (selectedMethod == PaymentMethod.CREDIT_CARD) {
+                                            CardCheckoutInput(
+                                                holderName = cardHolder,
+                                                number = cardNumber,
+                                                expiryMonth = cardMonth,
+                                                expiryYear = cardYear,
+                                                ccv = cardCcv,
+                                                postalCode = cardCep,
+                                                addressNumber = cardAddrNum,
+                                                phone = cardPhone
+                                            )
+                                        } else null
+                                        onCheckout(cartCourses, cpfCnpj, selectedMethod, cardInput)
+                                    },
+                                    modifier = Modifier.testTag("checkout_submit_button")
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -506,9 +608,40 @@ fun CartAndCheckoutScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = c.textSecondary
                                 )
+                                if (!order.couponCode.isNullOrBlank()) {
+                                    Text(
+                                        text = "Cupom ${order.couponCode} (-${formatBrlFromCents(order.discountCents)})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = c.success
+                                    )
+                                }
                                 order.boletoIdentificationField?.let { line ->
                                     Spacer(Modifier.height(6.dp))
                                     Text("Boleto: $line", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                                }
+                                val existingRefund = refundRequests.firstOrNull { it.orderId == order.id }
+                                if (existingRefund != null) {
+                                    Spacer(Modifier.height(6.dp))
+                                    val refStatus = safeEnumValueOf(existingRefund.status, RefundStatus.PENDING)
+                                    FutureTagChip(
+                                        label = "Reembolso: ${refStatus.label}",
+                                        selected = refStatus == RefundStatus.APPROVED,
+                                        accentColor = when (refStatus) {
+                                            RefundStatus.APPROVED -> c.success
+                                            RefundStatus.REJECTED -> c.error
+                                            RefundStatus.PENDING -> c.warning
+                                        }
+                                    )
+                                } else if (isOrderEligibleFor7DayRefund(order)) {
+                                    Spacer(Modifier.height(8.dp))
+                                    FutureOutlinedButton(
+                                        text = "Solicitar Reembolso (CDC 7 dias)",
+                                        onClick = {
+                                            refundReason = ""
+                                            refundDialogOrder = order
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
                                 }
                                 if (statusEnum == OrderStatus.PENDING) {
                                     Spacer(Modifier.height(8.dp))
@@ -546,6 +679,48 @@ fun CartAndCheckoutScreen(
             }
         }
     }
+
+    refundDialogOrder?.let { targetOrder ->
+        AlertDialog(
+            onDismissRequest = { refundDialogOrder = null },
+            containerColor = c.surfaceElevated,
+            titleContentColor = c.textPrimary,
+            textContentColor = c.textSecondary,
+            title = { Text("Solicitar Reembolso (CDC Art. 49)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Pedido: ${targetOrder.courseTitles.joinToString(", ")} (${formatBrlFromCents(targetOrder.totalCents)}). Prazo legal de 7 dias corridos.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = refundReason,
+                        onValueChange = { refundReason = it },
+                        label = { Text("Motivo do reembolso") },
+                        minLines = 2,
+                        colors = futureTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val reasonClean = refundReason.trim().ifBlank { "Direito de arrependimento (CDC 7 dias)" }
+                        onRequestRefund(targetOrder, reasonClean)
+                        refundDialogOrder = null
+                    }
+                ) {
+                    Text("Enviar Solicitação", color = c.warning, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { refundDialogOrder = null }) {
+                    Text("Cancelar", color = c.textPrimary)
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -555,6 +730,8 @@ fun SubscriptionsScreen(
     plansState: UiState<List<SubscriptionPlan>>,
     subscriptionState: UiState<Subscription?>,
     checkoutFeedback: CheckoutFeedback,
+    billingMode: BillingMode = BillingMode.ASAAS_DIRECT,
+    onPlayBillingSubscribe: (SubscriptionPlan) -> Unit = {},
     onSubscribe: (SubscriptionPlan, String, PaymentMethod, CardCheckoutInput?) -> Unit,
     onCancelSubscription: () -> Unit
 ) {
@@ -699,56 +876,75 @@ fun SubscriptionsScreen(
                     NeonBorderCard(brightBorder = true) {
                         Text("Finalizar Assinatura: ${plan.name}", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
                         Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = cpfCnpj,
-                            onValueChange = { cpfCnpj = it },
-                            label = { Text("CPF ou CNPJ") },
-                            colors = futureTextFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            PaymentMethod.entries.forEach { m ->
-                                FutureTagChip(
-                                    label = m.label,
-                                    selected = method == m,
-                                    onClick = { method = m }
+                        when (billingMode) {
+                            BillingMode.CONSUMPTION_ONLY -> {
+                                Text(
+                                    text = "Modo Assinante Externo ativo: contrate sua assinatura no portal web oficial da FUTURE.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.textSecondary
+                                )
+                            }
+                            BillingMode.PLAY_BILLING -> {
+                                val playConfigured = !plan.playProductId.isNullOrBlank()
+                                FuturePrimaryButton(
+                                    text = if (playConfigured) "Assinar pelo Google Play" else "Plano Google Play em configuração",
+                                    enabled = playConfigured,
+                                    onClick = { onPlayBillingSubscribe(plan) }
+                                )
+                            }
+                            BillingMode.ASAAS_DIRECT -> {
+                                OutlinedTextField(
+                                    value = cpfCnpj,
+                                    onValueChange = { cpfCnpj = it },
+                                    label = { Text("CPF ou CNPJ") },
+                                    colors = futureTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    PaymentMethod.entries.forEach { m ->
+                                        FutureTagChip(
+                                            label = m.label,
+                                            selected = method == m,
+                                            onClick = { method = m }
+                                        )
+                                    }
+                                }
+                                if (method == PaymentMethod.CREDIT_CARD) {
+                                    Spacer(Modifier.height(10.dp))
+                                    OutlinedTextField(value = cardHolder, onValueChange = { cardHolder = it }, label = { Text("Titular do cartão") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.fillMaxWidth())
+                                    Spacer(Modifier.height(6.dp))
+                                    OutlinedTextField(value = cardNumber, onValueChange = { cardNumber = it }, label = { Text("Número do cartão") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.fillMaxWidth())
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedTextField(value = cardMonth, onValueChange = { cardMonth = it }, label = { Text("MM") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.weight(1f))
+                                        OutlinedTextField(value = cardYear, onValueChange = { cardYear = it }, label = { Text("AAAA") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.weight(1f))
+                                        OutlinedTextField(value = cardCcv, onValueChange = { cardCcv = it }, label = { Text("CVV") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.weight(1f))
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedTextField(value = cardCep, onValueChange = { cardCep = it }, label = { Text("CEP") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.weight(1f))
+                                        OutlinedTextField(value = cardAddrNum, onValueChange = { cardAddrNum = it }, label = { Text("Número") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.weight(1f))
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    OutlinedTextField(value = cardPhone, onValueChange = { cardPhone = it }, label = { Text("Telefone com DDD") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.fillMaxWidth())
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                FuturePrimaryButton(
+                                    text = "Confirmar Assinatura",
+                                    isLoading = checkoutFeedback.isLoading,
+                                    onClick = {
+                                        val card = if (method == PaymentMethod.CREDIT_CARD) {
+                                            CardCheckoutInput(cardHolder, cardNumber, cardMonth, cardYear, cardCcv, cardCep, cardAddrNum, cardPhone)
+                                        } else null
+                                        onSubscribe(plan, cpfCnpj, method, card)
+                                    }
                                 )
                             }
                         }
-                        if (method == PaymentMethod.CREDIT_CARD) {
-                            Spacer(Modifier.height(10.dp))
-                            OutlinedTextField(value = cardHolder, onValueChange = { cardHolder = it }, label = { Text("Titular do cartão") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.fillMaxWidth())
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedTextField(value = cardNumber, onValueChange = { cardNumber = it }, label = { Text("Número do cartão") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.fillMaxWidth())
-                            Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedTextField(value = cardMonth, onValueChange = { cardMonth = it }, label = { Text("MM") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.weight(1f))
-                                OutlinedTextField(value = cardYear, onValueChange = { cardYear = it }, label = { Text("AAAA") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.weight(1f))
-                                OutlinedTextField(value = cardCcv, onValueChange = { cardCcv = it }, label = { Text("CVV") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.weight(1f))
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedTextField(value = cardCep, onValueChange = { cardCep = it }, label = { Text("CEP") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.weight(1f))
-                                OutlinedTextField(value = cardAddrNum, onValueChange = { cardAddrNum = it }, label = { Text("Número") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.weight(1f))
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedTextField(value = cardPhone, onValueChange = { cardPhone = it }, label = { Text("Telefone com DDD") }, singleLine = true, colors = futureTextFieldColors(), modifier = Modifier.fillMaxWidth())
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        FuturePrimaryButton(
-                            text = "Confirmar Assinatura",
-                            isLoading = checkoutFeedback.isLoading,
-                            onClick = {
-                                val card = if (method == PaymentMethod.CREDIT_CARD) {
-                                    CardCheckoutInput(cardHolder, cardNumber, cardMonth, cardYear, cardCcv, cardCep, cardAddrNum, cardPhone)
-                                } else null
-                                onSubscribe(plan, cpfCnpj, method, card)
-                            }
-                        )
                         checkoutFeedback.errorMessage?.let {
                             Spacer(Modifier.height(8.dp))
                             Text(it, color = c.error)

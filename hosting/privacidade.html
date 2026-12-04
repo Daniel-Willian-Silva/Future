@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Política de Privacidade e Termos de Uso — FUTURE</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <a class="brand-title" href="/">FUTURE</a>
+        <span class="brand-sub">LGPD • Termos de Uso • Reembolso</span>
+      </div>
+      <nav class="nav">
+        <a href="/">Início</a>
+        <a href="/certificado.html">Validar Certificado</a>
+        <a class="active" href="/privacidade.html">Privacidade e Termos</a>
+        <a href="/excluir-conta.html">Excluir Conta</a>
+      </nav>
+    </header>
+
+    <article class="card">
+      <h1>Política de Privacidade (LGPD) — FUTURE</h1>
+      <p class="muted">Última atualização: Dezembro de 2026 • Em conformidade com a Lei nº 13.709/2018 (LGPD) e o Marco Civil da Internet.</p>
+
+      <h2>1. Controlador dos Dados</h2>
+      <p id="controller-info">
+        Razão Social / Instituição: <strong>[PREENCHER_RAZAO_SOCIAL]</strong><br />
+        CNPJ: <strong>[PREENCHER_CNPJ]</strong><br />
+        Endereço: <strong>[PREENCHER_ENDERECO]</strong><br />
+        Encarregado pelo Tratamento de Dados (DPO): <strong>[PREENCHER_EMAIL_DPO]</strong>
+      </p>
+
+      <h2>2. Dados Pessoais Coletados</h2>
+      <ul>
+        <li><strong>Cadastro e Autenticação:</strong> nome completo, endereço de e-mail, foto de perfil opcional, data de nascimento e método de autenticação (e-mail/senha ou Google Sign-In).</li>
+        <li><strong>Menores de 18 anos (Art. 14 da LGPD):</strong> nome e e-mail do responsável legal, registro de aceite e token de confirmação do responsável.</li>
+        <li><strong>Aprendizagem e Certificação:</strong> matrículas, progresso em aulas, tempo de frequência escolar, respostas de avaliações, anotações pessoais, tarefas e código de validação do certificado.</li>
+        <li><strong>Pagamentos e Cobrança:</strong> CPF/CNPJ informado no checkout para emissão de cobrança via gateway (Asaas) ou recibo Google Play Billing. Dados completos de cartão não são armazenados nos servidores da FUTURE.</li>
+        <li><strong>Telemetria e Notificações:</strong> token de notificação push (FCM), registros técnicos sanitizados de falhas (sem senhas, CPFs ou tokens) e métricas anônimas de estabilidade (Firebase Crashlytics).</li>
+      </ul>
+
+      <h2>3. Finalidades e Bases Legais</h2>
+      <ul>
+        <li>Execução de contrato educacional (matrícula, acesso às aulas, emissão de certificados);</li>
+        <li>Cumprimento de obrigação legal e fiscal (emissão de cobranças e prevenção a fraudes);</li>
+        <li>Consentimento explícito (notificações promocionais e autorização de responsável legal para menores);</li>
+        <li>Legítimo interesse para segurança da conta, prevenção a abusos e melhoria de estabilidade.</li>
+      </ul>
+
+      <h2>4. Direitos do Titular e Exclusão de Conta</h2>
+      <p>
+        Nos termos do Art. 18 da LGPD, o titular pode acessar, corrigir, exportar ou excluir seus dados pessoais diretamente pelo aplicativo
+        (em <strong>Perfil &gt; Excluir minha conta</strong>) ou através da página pública <a href="/excluir-conta.html" style="color: #60a5fa;">Solicitar Exclusão de Conta</a>.
+      </p>
+
+      <h2>5. Retenção e Segurança</h2>
+      <p>
+        Todos os dados trafegam sob criptografia TLS 1.2+, preferências locais são cifradas via Android Keystore (AES-256-GCM) e o banco de dados
+        possui regras Zero-Trust. Dados financeiros exigidos por lei fiscal podem ser mantidos pelo prazo legal aplicável após encerramento da conta.
+      </p>
+    </article>
+
+    <article class="card">
+      <h1>Termos de Uso e Política de Reembolso</h1>
+      <h2>1. Natureza dos Cursos Livres</h2>
+      <p>
+        Os cursos da FUTURE são cursos livres de educação profissional (Lei nº 9.394/1996 e Decreto nº 5.154/2004), não constituindo graduação,
+        pós-graduação ou ensino técnico regulamentado pelo MEC.
+      </p>
+      <h2>2. Licença de Acesso e Conduta</h2>
+      <p>
+        O acesso é pessoal e intransferível. É proibido gravar, redistribuir ou compartilhar materiais didáticos, bem como publicar conteúdo ofensivo,
+        links externos ou dados pessoais de terceiros nos canais de atendimento e comentários.
+      </p>
+      <h2>3. Direito de Arrependimento — 7 Dias (CDC Art. 49)</h2>
+      <p>
+        O aluno tem direito ao cancelamento e reembolso integral em até <strong>7 (sete) dias corridos</strong> após a confirmação da compra
+        ou contratação da assinatura, diretamente pela tela de pedidos no aplicativo ou pelo suporte oficial.
+      </p>
+    </article>
+
+    <footer class="footer">
+      <span>FUTURE • Transparência e Conformidade Legal</span>
+      <span><a href="/excluir-conta.html" style="color: #94a3b8;">Exclusão de Conta</a></span>
+    </footer>
+  </div>
+
+  <script>
+    fetch("/api/validate-certificate?mode=platform")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && data.ok && data.platform) {
+          const p = data.platform;
+          const el = document.getElementById("controller-info");
+          el.innerHTML = `
+            Razão Social / Instituição: <strong>${p.institutionName || "[PREENCHER_RAZAO_SOCIAL]"}</strong><br />
+            CNPJ: <strong>${p.institutionCnpj || "[PREENCHER_CNPJ]"}</strong><br />
+            Suporte: <strong>${p.supportEmail || "[PREENCHER_EMAIL_SUPORTE]"}</strong><br />
+            Encarregado pelo Tratamento de Dados (DPO): <strong>${p.dpoEmail || "[PREENCHER_EMAIL_DPO]"}</strong>
+          `;
+        }
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>

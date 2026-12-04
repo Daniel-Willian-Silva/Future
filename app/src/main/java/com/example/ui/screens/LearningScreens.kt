@@ -86,6 +86,18 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.QuestionAnswer
+import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import com.example.core.formatTimestampPtBr
+import com.example.domain.model.LessonQuestion
 import com.example.core.FullscreenExoVideoDialog
 import com.example.core.FutureCoverImage
 import com.example.core.FutureImageViewerDialog
@@ -340,9 +352,12 @@ fun LessonPlayerScreen(
     lessonState: UiState<LessonContent>,
     lessonProgressList: List<LessonProgress>,
     lessonAttendanceList: List<LessonAttendance> = emptyList(),
+    lessonQuestions: List<LessonQuestion> = emptyList(),
     onLoadLesson: (String, String) -> Unit,
     onToggleComplete: (Course, String, Boolean, Set<String>) -> Unit,
     onAttendanceHeartbeat: (Course, String, String, Long) -> Unit = { _, _, _, _ -> },
+    onSavePlaybackPosition: (Course, String, Long) -> Unit = { _, _, _ -> },
+    onAskQuestion: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     onPortraitVideoActive: (Boolean) -> Unit = {},
     onSelectLesson: (String, String) -> Unit,
     onOpenAssessments: () -> Unit,
@@ -351,6 +366,7 @@ fun LessonPlayerScreen(
     val c = MaterialTheme.futureColors
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(course?.id, lessonId) {
         course?.id?.let { onLoadLesson(it, lessonId) }
@@ -369,6 +385,9 @@ fun LessonPlayerScreen(
         .map { it.lessonId }
         .toSet()
     val isCurrentCompleted = completedSet.contains(lessonId)
+    val persistedPositionSeconds = lessonProgressList
+        .firstOrNull { it.courseId == course.id && it.lessonId == lessonId }
+        ?.lastPositionSeconds ?: 0L
     val currentIndex = syllabus.indexOfFirst { it.lessonId == lessonId }
     val nextLesson = syllabus.getOrNull(currentIndex + 1)
 
@@ -552,9 +571,13 @@ fun LessonPlayerScreen(
 
                         if (safeVideoUrl != null) {
                             ProtectedInAppVideoPlayer(
+                                courseId = course.id,
+                                lessonId = lessonId,
                                 videoUrl = safeVideoUrl,
+                                initialPositionSeconds = persistedPositionSeconds,
                                 isPortraitVideo = videoIsPortrait,
                                 onVideoAspectDetected = { isPortrait -> videoIsPortrait = isPortrait },
+                                onSavePosition = { posSec -> onSavePlaybackPosition(course, lessonId, posSec) },
                                 onForegroundPaused = { }
                             )
                             Spacer(Modifier.height(12.dp))
@@ -623,6 +646,8 @@ fun LessonPlayerScreen(
                         if (safeMaterialUrl != null) {
                             if (InputSecurity.isSafeInternalLessonMediaRef(safeMaterialUrl)) {
                                 LessonInternalPdfSection(
+                                    courseId = course.id,
+                                    lessonId = lessonId,
                                     mediaUrl = safeMaterialUrl,
                                     fallbackTitle = "${lesson.title}.pdf"
                                 )
@@ -647,6 +672,16 @@ fun LessonPlayerScreen(
                                     }
                                 }
                             }
+                            Spacer(Modifier.height(12.dp))
+                        }
+
+                        if (safeVideoUrl != null || safeMaterialUrl != null) {
+                            OfflineLessonControls(
+                                courseId = course.id,
+                                lessonId = lessonId,
+                                videoUrl = safeVideoUrl,
+                                pdfUrl = safeMaterialUrl
+                            )
                             Spacer(Modifier.height(12.dp))
                         }
 
@@ -712,6 +747,93 @@ fun LessonPlayerScreen(
 
             Spacer(Modifier.height(14.dp))
 
+            // Dúvidas da Aula (Q&A)
+            var questionInput by remember(course.id, lessonId) { mutableStateOf("") }
+            NeonBorderCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.QuestionAnswer, contentDescription = null, tint = c.accentGlow, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Dúvidas da Aula (${lessonQuestions.size})", style = MaterialTheme.typography.titleMedium, color = c.textPrimary, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = questionInput,
+                        onValueChange = { questionInput = it },
+                        label = { Text("Tire sua dúvida sobre esta aula") },
+                        minLines = 1,
+                        maxLines = 3,
+                        colors = futureTextFieldColors(),
+                        modifier = Modifier.weight(1f).testTag("lesson_qa_input")
+                    )
+                    IconButton(
+                        onClick = {
+                            val clean = questionInput.trim()
+                            if (clean.length >= 4) {
+                                onAskQuestion(course.id, lessonId, currentLessonTitle, clean)
+                                questionInput = ""
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(c.primaryCtaBg)
+                            .testTag("lesson_qa_send_button")
+                    ) {
+                        Icon(Icons.Outlined.Send, contentDescription = "Enviar dúvida", tint = c.textOnPrimaryCta)
+                    }
+                }
+                if (lessonQuestions.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    lessonQuestions.forEach { q ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = c.surfaceElevated,
+                            border = BorderStroke(1.dp, c.borderSubtle),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(q.authorName.ifBlank { "Aluno" }, style = MaterialTheme.typography.labelMedium, color = c.accentGlow, fontWeight = FontWeight.Bold)
+                                    Text(formatTimestampPtBr(q.createdAt), style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(q.questionText, style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                                if (!q.answerText.isNullOrBlank()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = c.success.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, c.success.copy(alpha = 0.4f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(8.dp)) {
+                                            Text(
+                                                text = "Resposta (${q.answeredBy ?: "Equipe FUTURE"})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = c.success,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(q.answerText, style = MaterialTheme.typography.bodySmall, color = c.textPrimary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
             NeonBorderCard {
                 Text("Aulas deste curso", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
                 Spacer(Modifier.height(8.dp))
@@ -757,21 +879,174 @@ fun LessonPlayerScreen(
 }
 
 @Composable
+private fun OfflineLessonControls(
+    courseId: String,
+    lessonId: String,
+    videoUrl: String?,
+    pdfUrl: String?
+) {
+    val c = MaterialTheme.futureColors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var videoOffline by remember(courseId, lessonId) {
+        mutableStateOf(LessonMediaStore.getOfflineFile(context, courseId, lessonId, "VIDEO") != null)
+    }
+    var pdfOffline by remember(courseId, lessonId) {
+        mutableStateOf(LessonMediaStore.getOfflineFile(context, courseId, lessonId, "PDF") != null)
+    }
+    var busyKind by remember { mutableStateOf<String?>(null) }
+    var dlProgress by remember { mutableFloatStateOf(0f) }
+    var statusNote by remember { mutableStateOf<String?>(null) }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = c.surfaceElevated,
+        border = BorderStroke(1.dp, c.borderSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.CloudDownload, contentDescription = null, tint = c.accentGlow, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Modo Offline (Interno do App)", style = MaterialTheme.typography.labelLarge, color = c.textPrimary)
+            }
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (videoUrl != null) {
+                    if (videoOffline) {
+                        FutureTagChip(
+                            label = "Vídeo Salvo Offline ✓",
+                            selected = true,
+                            accentColor = c.success,
+                            onClick = {
+                                LessonMediaStore.removeOfflineFile(context, courseId, lessonId, "VIDEO")
+                                videoOffline = false
+                                statusNote = "Vídeo removido do cache offline."
+                            }
+                        )
+                    } else {
+                        FutureTagChip(
+                            label = if (busyKind == "VIDEO") "Baixando ${(dlProgress * 100).toInt()}%" else "Baixar Vídeo Offline",
+                            selected = false,
+                            onClick = {
+                                if (busyKind == null) {
+                                    busyKind = "VIDEO"
+                                    dlProgress = 0f
+                                    statusNote = null
+                                    scope.launch {
+                                        val res = LessonMediaStore.downloadForOffline(
+                                            context = context,
+                                            db = LessonMediaStore.getDatabase(context),
+                                            courseId = courseId,
+                                            lessonId = lessonId,
+                                            kind = "VIDEO",
+                                            mediaUrl = videoUrl,
+                                            onProgress = { dlProgress = it }
+                                        )
+                                        busyKind = null
+                                        res.onSuccess {
+                                            videoOffline = true
+                                            statusNote = "Videoaula disponível offline dentro do app!"
+                                        }.onFailure { err ->
+                                            statusNote = err.localizedMessage ?: "Falha no download offline."
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+                if (pdfUrl != null) {
+                    if (pdfOffline) {
+                        FutureTagChip(
+                            label = "PDF Salvo Offline ✓",
+                            selected = true,
+                            accentColor = c.success,
+                            onClick = {
+                                LessonMediaStore.removeOfflineFile(context, courseId, lessonId, "PDF")
+                                pdfOffline = false
+                                statusNote = "Apostila removida do cache offline."
+                            }
+                        )
+                    } else {
+                        FutureTagChip(
+                            label = if (busyKind == "PDF") "Baixando ${(dlProgress * 100).toInt()}%" else "Baixar PDF Offline",
+                            selected = false,
+                            onClick = {
+                                if (busyKind == null) {
+                                    busyKind = "PDF"
+                                    dlProgress = 0f
+                                    statusNote = null
+                                    scope.launch {
+                                        val res = LessonMediaStore.downloadForOffline(
+                                            context = context,
+                                            db = LessonMediaStore.getDatabase(context),
+                                            courseId = courseId,
+                                            lessonId = lessonId,
+                                            kind = "PDF",
+                                            mediaUrl = pdfUrl,
+                                            onProgress = { dlProgress = it }
+                                        )
+                                        busyKind = null
+                                        res.onSuccess {
+                                            pdfOffline = true
+                                            statusNote = "Apostila PDF salva para acesso offline!"
+                                        }.onFailure { err ->
+                                            statusNote = err.localizedMessage ?: "Falha no download do PDF."
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+            if (busyKind != null) {
+                LinearProgressIndicator(
+                    progress = { dlProgress },
+                    color = c.accentGlow,
+                    trackColor = c.divider,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            statusNote?.let { note ->
+                Text(note, style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
+            }
+        }
+    }
+}
+
+@Composable
 private fun LessonInternalPdfSection(
+    courseId: String,
+    lessonId: String,
     mediaUrl: String,
     fallbackTitle: String
 ) {
     val c = MaterialTheme.futureColors
     val context = LocalContext.current
-    var resolved by remember(mediaUrl) { mutableStateOf<ResolvedLessonMedia?>(null) }
+    var resolved by remember(mediaUrl, courseId, lessonId) { mutableStateOf<ResolvedLessonMedia?>(null) }
     var progress by remember(mediaUrl) { mutableFloatStateOf(0f) }
     var errorMsg by remember(mediaUrl) { mutableStateOf<String?>(null) }
     var retryTick by remember(mediaUrl) { mutableIntStateOf(0) }
 
-    LaunchedEffect(mediaUrl, retryTick) {
+    LaunchedEffect(mediaUrl, retryTick, courseId, lessonId) {
         resolved = null
         errorMsg = null
         progress = 0f
+        val offlineFile = LessonMediaStore.getOfflineFile(context, courseId, lessonId, "PDF")
+        if (offlineFile != null) {
+            progress = 1f
+            resolved = ResolvedLessonMedia(
+                file = offlineFile,
+                fileName = fallbackTitle,
+                mimeType = "application/pdf",
+                byteSize = offlineFile.length()
+            )
+            return@LaunchedEffect
+        }
         val res = LessonMediaStore.resolveLessonMediaFile(
             context = context,
             db = LessonMediaStore.getDatabase(context),
@@ -835,9 +1110,13 @@ private fun LessonInternalPdfSection(
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun ProtectedInAppVideoPlayer(
+    courseId: String,
+    lessonId: String,
     videoUrl: String,
+    initialPositionSeconds: Long,
     isPortraitVideo: Boolean,
     onVideoAspectDetected: (Boolean) -> Unit,
+    onSavePosition: (Long) -> Unit,
     onForegroundPaused: () -> Unit
 ) {
     val c = MaterialTheme.futureColors
@@ -845,15 +1124,28 @@ private fun ProtectedInAppVideoPlayer(
     val lifecycleOwner = LocalLifecycleOwner.current
     val isInternalMedia = InputSecurity.isSafeInternalLessonMediaRef(videoUrl)
 
-    var resolvedUri by remember(videoUrl) {
-        mutableStateOf(if (isInternalMedia) null else videoUrl)
+    var resolvedUri by remember(videoUrl, courseId, lessonId) {
+        val offline = LessonMediaStore.getOfflineFile(context, courseId, lessonId, "VIDEO")
+        mutableStateOf(
+            when {
+                offline != null -> Uri.fromFile(offline).toString()
+                !isInternalMedia -> videoUrl
+                else -> null
+            }
+        )
     }
     var loadProgress by remember(videoUrl) { mutableFloatStateOf(0f) }
     var loadError by remember(videoUrl) { mutableStateOf<String?>(null) }
     var retryTick by remember(videoUrl) { mutableIntStateOf(0) }
     var isFullScreen by remember(videoUrl) { mutableStateOf(false) }
+    var playbackSpeed by remember(videoUrl) { mutableFloatStateOf(1.0f) }
 
-    LaunchedEffect(videoUrl, retryTick) {
+    LaunchedEffect(videoUrl, retryTick, courseId, lessonId) {
+        val offline = LessonMediaStore.getOfflineFile(context, courseId, lessonId, "VIDEO")
+        if (offline != null) {
+            resolvedUri = Uri.fromFile(offline).toString()
+            return@LaunchedEffect
+        }
         if (!isInternalMedia) {
             resolvedUri = videoUrl
             return@LaunchedEffect
@@ -924,11 +1216,25 @@ private fun ProtectedInAppVideoPlayer(
         return
     }
 
+    val latestSavePosition by rememberUpdatedState(onSavePosition)
     val exoPlayer = remember(playbackUri) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(playbackUri))
+            if (initialPositionSeconds > 3L) {
+                seekTo(initialPositionSeconds * 1000L)
+            }
             prepare()
             playWhenReady = false
+        }
+    }
+
+    LaunchedEffect(exoPlayer) {
+        while (true) {
+            delay(10_000L)
+            if (exoPlayer.isPlaying) {
+                val sec = exoPlayer.currentPosition / 1000L
+                if (sec > 0L) latestSavePosition(sec)
+            }
         }
     }
 
@@ -943,12 +1249,16 @@ private fun ProtectedInAppVideoPlayer(
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 exoPlayer.pause()
+                val sec = exoPlayer.currentPosition / 1000L
+                if (sec > 0L) latestSavePosition(sec)
                 onForegroundPaused()
             }
         }
         exoPlayer.addListener(listener)
         lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
         onDispose {
+            val sec = exoPlayer.currentPosition / 1000L
+            if (sec > 0L) latestSavePosition(sec)
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -1011,11 +1321,36 @@ private fun ProtectedInAppVideoPlayer(
         }
     }
 
+    Spacer(Modifier.height(8.dp))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(Icons.Outlined.Speed, contentDescription = null, tint = c.accentGlow, modifier = Modifier.size(16.dp))
+        Text("Velocidade:", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
+        listOf(0.75f to "0.75x", 1.0f to "1x", 1.25f to "1.25x", 1.5f to "1.5x", 2.0f to "2x").forEach { (spd, label) ->
+            FutureTagChip(
+                label = label,
+                selected = kotlin.math.abs(playbackSpeed - spd) < 0.05f,
+                onClick = {
+                    playbackSpeed = spd
+                    exoPlayer.setPlaybackSpeed(spd)
+                }
+            )
+        }
+    }
+
     if (isFullScreen) {
         FullscreenExoVideoDialog(
             exoPlayer = exoPlayer,
             isPortraitVideo = isPortraitVideo,
-            onDismiss = { isFullScreen = false }
+            onDismiss = {
+                playbackSpeed = exoPlayer.playbackParameters.speed
+                isFullScreen = false
+            }
         )
     }
 }

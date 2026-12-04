@@ -87,6 +87,8 @@ service cloud.firestore {
              isValidOptionalString(data, 'certificateFullName', 120) &&
              (!('certificateNameConfirmed' in data) || data.certificateNameConfirmed is bool) &&
              isValidOptionalTimestamp(data, 'certificateNameConfirmedAt') &&
+             (!('parentalConsentVerified' in data) || data.parentalConsentVerified is bool) &&
+             isValidOptionalTimestamp(data, 'parentalVerifiedAt') &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -115,6 +117,9 @@ service cloud.firestore {
              data.published is bool &&
              data.coverKey is string && data.coverKey.size() <= 80 &&
              isValidOptionalImage(data, 'coverImageUrl') &&
+             isValidOptionalString(data, 'playProductId', 120) &&
+             (!('ratingAverage' in data) || (data.ratingAverage is number && data.ratingAverage >= 0 && data.ratingAverage <= 5)) &&
+             (!('ratingCount' in data) || (data.ratingCount is int && data.ratingCount >= 0)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -160,8 +165,10 @@ service cloud.firestore {
              data.kind in ['VIDEO', 'PDF'] &&
              data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 80 &&
              data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
-             data.byteSize is int && data.byteSize >= 1 && data.byteSize <= 83886080 &&
-             data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 165 &&
+             data.byteSize is int && data.byteSize >= 1 && data.byteSize <= 524288000 &&
+             data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 165 &&
+             isValidOptionalString(data, 'storageUrl', 600) &&
+             isValidOptionalString(data, 'storagePath', 300) &&
              isValidTimestamp(data.createdAt);
     }
 
@@ -183,6 +190,8 @@ service cloud.firestore {
              data.timeLimitMinutes is int && data.timeLimitMinutes >= 5 && data.timeLimitMinutes <= 240 &&
              data.maxAttempts is int && data.maxAttempts >= 1 && data.maxAttempts <= 20 &&
              data.allowEssay is bool &&
+             (!('shuffleQuestions' in data) || data.shuffleQuestions is bool) &&
+             (!('cooldownHours' in data) || (data.cooldownHours is int && data.cooldownHours >= 0 && data.cooldownHours <= 720)) &&
              isValidOptionalString(data, 'essayPrompt', 1000) &&
              data.questions is list && data.questions.size() <= 25 &&
              isValidTimestamp(data.createdAt) &&
@@ -225,6 +234,7 @@ service cloud.firestore {
              data.benefits is list && data.benefits.size() <= 15 &&
              data.maxCourses is int && data.maxCourses >= 1 && data.maxCourses <= 500 &&
              data.active is bool &&
+             isValidOptionalString(data, 'playProductId', 120) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -234,6 +244,8 @@ service cloud.firestore {
              data.courseIds is list && data.courseIds.size() >= 1 && data.courseIds.size() <= 20 &&
              data.courseTitles is list && data.courseTitles.size() >= 1 && data.courseTitles.size() <= 20 &&
              data.totalCents is int && data.totalCents >= 0 && data.totalCents <= 50000000 &&
+             isValidOptionalString(data, 'couponCode', 40) &&
+             (!('discountCents' in data) || (data.discountCents is int && data.discountCents >= 0)) &&
              data.paymentMethod in ['PIX', 'CREDIT_CARD', 'BOLETO'] &&
              data.status in ['PENDING', 'CONFIRMED', 'OVERDUE', 'REFUNDED', 'CANCELLED'] &&
              isValidOptionalString(data, 'gatewayCustomerId', 128) &&
@@ -438,6 +450,64 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function isValidPlatformConfig(data) {
+      return data.billingMode in ['ASAAS_DIRECT', 'PLAY_BILLING', 'CONSUMPTION_ONLY'] &&
+             data.institutionName is string && data.institutionName.size() >= 2 && data.institutionName.size() <= 160 &&
+             isValidOptionalString(data, 'institutionCnpj', 32) &&
+             isValidOptionalString(data, 'publicWebUrl', 300) &&
+             isValidOptionalString(data, 'supportEmail', 160) &&
+             isValidOptionalString(data, 'dpoEmail', 160) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCoupon(data) {
+      return data.code is string && isValidId(data.code) &&
+             data.discountPercent is int && data.discountPercent >= 0 && data.discountPercent <= 95 &&
+             (!('discountCents' in data) || (data.discountCents is int && data.discountCents >= 0 && data.discountCents <= 1000000)) &&
+             data.active is bool &&
+             (!('maxUses' in data) || (data.maxUses is int && data.maxUses >= 0)) &&
+             (!('usedCount' in data) || (data.usedCount is int && data.usedCount >= 0)) &&
+             (!('expiresAtMillis' in data) || (data.expiresAtMillis is int && data.expiresAtMillis >= 0)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCourseReview(data, courseId) {
+      return data.courseId is string && data.courseId == courseId &&
+             data.userId is string && data.userId == request.auth.uid &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+             data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+             data.comment is string && data.comment.size() <= 1000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLessonQuestion(data, courseId) {
+      return data.courseId is string && data.courseId == courseId &&
+             data.lessonId is string && isValidId(data.lessonId) &&
+             data.lessonTitle is string && data.lessonTitle.size() <= 160 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+             data.questionText is string && data.questionText.size() >= 3 && data.questionText.size() <= 1200 &&
+             isValidOptionalString(data, 'answerText', 2000) &&
+             isValidOptionalString(data, 'answeredBy', 120) &&
+             data.resolved is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRefundRequest(data) {
+      return data.orderId is string && isValidId(data.orderId) &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.userName is string && data.userName.size() <= 120 &&
+             data.totalCents is int && data.totalCents >= 0 &&
+             data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 600 &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             isValidOptionalString(data, 'adminNotes', 600) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // --- COLLECTIONS ---
 
     match /admins/{userId} {
@@ -508,6 +578,31 @@ service cloud.firestore {
         allow update: if isAdmin() && isValidId(courseId) && isValidId(assessmentId) && isValidAssessment(incoming()) &&
                          incoming().createdAt == existing().createdAt;
         allow delete: if isAdmin();
+      }
+
+      match /reviews/{reviewUserId} {
+        allow get, list: if isSignedIn() && isValidId(courseId);
+        allow create, update: if isValidId(courseId) && isOwner(reviewUserId) &&
+                                 isValidCourseReview(incoming(), courseId) && (
+                                   exists(/databases/$(database)/documents/users/$(request.auth.uid)/enrollments/$(courseId)) ||
+                                   (
+                                     exists(/databases/$(database)/documents/users/$(request.auth.uid)/subscriptions/current) &&
+                                     get(/databases/$(database)/documents/users/$(request.auth.uid)/subscriptions/current).data.status == 'ACTIVE'
+                                   )
+                                 );
+        allow delete: if isAdmin() || isOwner(reviewUserId);
+      }
+
+      match /lesson_questions/{questionId} {
+        allow get, list: if isSignedIn() && isValidId(courseId);
+        allow create: if isSignedIn() && isValidId(courseId) && isValidId(questionId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().resolved == false &&
+                         !('answerText' in incoming()) &&
+                         isValidLessonQuestion(incoming(), courseId);
+        allow update: if isAdmin() && isValidId(courseId) && isValidId(questionId) &&
+                         isValidLessonQuestion(incoming(), courseId);
+        allow delete: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
       }
     }
 
@@ -752,6 +847,23 @@ service cloud.firestore {
                          isValidActivityHistory(incoming());
         allow delete: if isAdmin() || (isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId)) && !existsAfter(/databases/$(database)/documents/users/$(userId)));
       }
+
+      match /favorites/{courseId} {
+        allow get, list: if isAdmin() || isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(courseId) &&
+                         incoming().userId == userId && incoming().courseId == courseId &&
+                         isValidTimestamp(incoming().createdAt);
+        allow delete: if isAdmin() || isOwner(userId);
+      }
+
+      match /fcm_tokens/{tokenId} {
+        allow get, list: if isAdmin() || isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(tokenId) &&
+                                 incoming().userId == userId &&
+                                 incoming().token is string && incoming().token.size() >= 20 &&
+                                 isValidTimestamp(incoming().updatedAt);
+        allow delete: if isAdmin() || isOwner(userId);
+      }
     }
 
     match /support_tickets/{ticketId} {
@@ -816,6 +928,47 @@ service cloud.firestore {
       allow delete: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)));
     }
 
+    match /platform_config/settings {
+      allow get: if isSignedIn();
+      allow list, delete: if isAdmin();
+      allow create, update: if isAdmin() && isValidPlatformConfig(incoming());
+    }
+
+    match /coupons/{couponId} {
+      allow get, list: if isAdmin() || (isSignedIn() && existing().active == true);
+      allow create, update: if isAdmin() && isValidId(couponId) && isValidCoupon(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /refund_requests/{reqId} {
+      allow get, list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(reqId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       isValidRefundRequest(incoming());
+      allow update: if isAdmin() && isValidRefundRequest(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().orderId == existing().orderId;
+      allow delete: if isAdmin();
+    }
+
+    match /parental_consents/{tokenId} {
+      allow get, list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(tokenId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING';
+      allow update, delete: if isAdmin();
+    }
+
+    match /account_deletion_requests/{reqId} {
+      allow get, list, update, delete: if isAdmin();
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow get, list, create, delete: if isAdmin();
+      allow update: if false;
+    }
+
     // --- ADMIN COLLECTION GROUP READS & ORPHAN CLEANUP ---
     match /{path=**}/lesson_media/{docId} {
       allow read, delete: if isAdmin();
@@ -833,6 +986,14 @@ service cloud.firestore {
       allow read, delete: if isAdmin();
     }
 
+    match /{path=**}/reviews/{docId} {
+      allow read, delete: if isAdmin();
+    }
+
+    match /{path=**}/lesson_questions/{docId} {
+      allow read, delete: if isAdmin();
+    }
+
     match /{path=**}/comments/{docId} {
       allow read, delete: if isAdmin();
     }
@@ -842,6 +1003,14 @@ service cloud.firestore {
     }
 
     match /{path=**}/liked_posts/{docId} {
+      allow read, delete: if isAdmin();
+    }
+
+    match /{path=**}/favorites/{docId} {
+      allow read, delete: if isAdmin();
+    }
+
+    match /{path=**}/fcm_tokens/{docId} {
       allow read, delete: if isAdmin();
     }
 

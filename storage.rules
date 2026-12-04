@@ -1,0 +1,39 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        request.auth.token.firebase.sign_in_provider == 'google.com' &&
+        (
+          request.auth.token.email.lower() == 'danielwilliandasilva@gmail.com' ||
+          firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid)) ||
+          firestore.exists(/databases/(default)/documents/admin_emails/$(request.auth.token.email.lower()))
+        );
+    }
+
+    match /lesson_media/{courseId}/{lessonId}/{fileName} {
+      allow read: if isSignedIn() && (
+        isAdmin() ||
+        firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)/enrollments/$(courseId)) ||
+        (
+          firestore.get(/databases/(default)/documents/courses/$(courseId)/lesson_contents/$(lessonId)).data.preview == true
+        ) ||
+        (
+          firestore.get(/databases/(default)/documents/courses/$(courseId)).data.includedInSubscription == true &&
+          firestore.get(/databases/(default)/documents/users/$(request.auth.uid)/subscriptions/current).data.status == 'ACTIVE'
+        )
+      );
+      allow write, delete: if isAdmin() && request.resource.size <= 500 * 1024 * 1024;
+    }
+
+    match /avatars/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write, delete: if isSignedIn() && (request.auth.uid == userId || isAdmin()) &&
+                               request.resource.size <= 5 * 1024 * 1024;
+    }
+  }
+}

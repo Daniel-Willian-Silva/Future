@@ -943,6 +943,8 @@ fun CourseAssessmentsManagerDialog(
             var maxAttempts by remember(base) { mutableStateOf(base.maxAttempts.toString()) }
             var allowEssay by remember(base) { mutableStateOf(base.allowEssay) }
             var essayPrompt by remember(base) { mutableStateOf(base.essayPrompt.orEmpty()) }
+            var shuffleQuestions by remember(base) { mutableStateOf(base.shuffleQuestions) }
+            var cooldownHours by remember(base) { mutableStateOf(base.cooldownHours.toString()) }
             val questions = remember(base) { mutableStateListOf<AssessmentQuestion>().apply { addAll(base.questions) } }
 
             // Inline Question Editor (handles BOTH Adding & Editing existing questions)
@@ -955,6 +957,7 @@ fun CourseAssessmentsManagerDialog(
             var qOpt3 by remember(base) { mutableStateOf("") }
             var qOpt4 by remember(base) { mutableStateOf("") }
             var qCorrectIdx by remember(base) { mutableIntStateOf(0) }
+            var qExplanation by remember(base) { mutableStateOf("") }
 
             fun clearQuestionDraft() {
                 editingQuestionIndex = null
@@ -966,6 +969,7 @@ fun CourseAssessmentsManagerDialog(
                 qOpt3 = ""
                 qOpt4 = ""
                 qCorrectIdx = 0
+                qExplanation = ""
             }
 
             fun loadQuestionIntoEditor(index: Int, q: AssessmentQuestion) {
@@ -979,6 +983,7 @@ fun CourseAssessmentsManagerDialog(
                 qOpt3 = q.options.getOrNull(2).orEmpty()
                 qOpt4 = q.options.getOrNull(3).orEmpty()
                 qCorrectIdx = q.correctIndex.toInt().coerceIn(0, 3)
+                qExplanation = q.explanation.orEmpty()
             }
 
             fun buildDraftQuestionOrNull(): AssessmentQuestion? {
@@ -1000,7 +1005,8 @@ fun CourseAssessmentsManagerDialog(
                     type = qType.name,
                     options = rawOpts,
                     correctIndex = safeCorrect.toLong(),
-                    points = (qPoints.toLongOrNull() ?: 25L).coerceIn(1L, 100L)
+                    points = (qPoints.toLongOrNull() ?: 25L).coerceIn(1L, 100L),
+                    explanation = qExplanation.trim().take(600).takeIf { it.isNotBlank() }
                 )
             }
 
@@ -1051,6 +1057,16 @@ fun CourseAssessmentsManagerDialog(
                     modifier = Modifier.weight(1f)
                 )
             }
+            OutlinedTextField(
+                value = cooldownHours,
+                onValueChange = { cooldownHours = it.filter { ch -> ch.isDigit() }.take(3) },
+                label = { Text("Intervalo entre tentativas (horas, 0 = imediato)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                colors = futureTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            ModalSwitchRow("Embaralhar ordem das questões", shuffleQuestions) { shuffleQuestions = it }
 
             ModalSwitchRow("Incluir questão discursiva (aberta)", allowEssay) { allowEssay = it }
             if (allowEssay) {
@@ -1279,6 +1295,15 @@ fun CourseAssessmentsManagerDialog(
                         )
                     }
 
+                    OutlinedTextField(
+                        value = qExplanation,
+                        onValueChange = { qExplanation = it.take(600) },
+                        label = { Text("Gabarito comentado / explicação (opcional)") },
+                        minLines = 2,
+                        colors = futureTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
                     val canCommitQuestion = qPrompt.isNotBlank() &&
                         (qType == QuestionType.TRUE_FALSE || (qOpt1.isNotBlank() && qOpt2.isNotBlank()))
                     FutureOutlinedButton(
@@ -1323,6 +1348,8 @@ fun CourseAssessmentsManagerDialog(
                                 maxAttempts = (maxAttempts.toLongOrNull() ?: 3L).coerceIn(1L, 20L),
                                 allowEssay = allowEssay,
                                 essayPrompt = essayPrompt.trim().takeIf { it.isNotBlank() },
+                                shuffleQuestions = shuffleQuestions,
+                                cooldownHours = (cooldownHours.toLongOrNull() ?: 0L).coerceIn(0L, 720L),
                                 questions = questions.toList()
                             )
                         )

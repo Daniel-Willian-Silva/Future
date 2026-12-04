@@ -1447,3 +1447,203 @@ test("Lesson Media & Chunks: admin uploads chunks & meta; enrolled/preview stude
     await assertSucceeds(snap.ref.delete());
   }
 });
+
+test("Production features RBAC: platform_config, coupons, reviews, Q&A, favorites, FCM tokens & refund requests", async () => {
+  const now = pastDate();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
+  }).firestore();
+
+  // Platform config: admin writes, signed-in user reads, student cannot write
+  await assertSucceeds(
+    adminDb.collection("platform_config").doc("settings").set({
+      billingMode: "ASAAS_DIRECT",
+      institutionName: "FUTURE Tecnologia Educacional LTDA",
+      institutionCnpj: "12.345.678/0001-90",
+      publicWebUrl: "https://future-3ccdc.web.app",
+      supportEmail: "suporte@future.edu.br",
+      dpoEmail: "dpo@future.edu.br",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("platform_config").doc("settings").get());
+  await assertFails(
+    aliceDb.collection("platform_config").doc("settings").update({ billingMode: "CONSUMPTION_ONLY", updatedAt: now })
+  );
+
+  // Coupons: admin creates, student reads active coupon, student cannot create/modify
+  await assertSucceeds(
+    adminDb.collection("coupons").doc("FUTURE20").set({
+      code: "FUTURE20",
+      discountPercent: 20,
+      discountCents: 0,
+      active: true,
+      maxUses: 100,
+      usedCount: 0,
+      expiresAtMillis: Date.now() + 86400000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("coupons").doc("FUTURE20").get());
+  await assertFails(
+    aliceDb.collection("coupons").doc("HACK99").set({
+      code: "HACK99",
+      discountPercent: 95,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Reviews: only enrolled/VIP user can write review for course
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("courses").doc("rev_course").set({
+      title: "Curso Avaliado",
+      subtitle: "Subtitulo",
+      description: "Desc",
+      category: "INFORMATICA",
+      subcategory: "Geral",
+      workloadHours: 10,
+      difficulty: "INICIANTE",
+      targetAudience: "Todos",
+      prerequisites: "Nenhum",
+      priceCents: 5000,
+      includedInSubscription: false,
+      instructorName: "Prof. Daniel",
+      moduleCount: 1,
+      lessonCount: 1,
+      minPassingScore: 70,
+      featured: false,
+      popular: false,
+      published: true,
+      coverKey: "img_feed_hardware",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("users").doc(ALICE_UID).collection("enrollments").doc("rev_course").set({
+      userId: ALICE_UID,
+      courseId: "rev_course",
+      courseTitle: "Curso Avaliado",
+      courseCategory: "INFORMATICA",
+      sourceType: "ADMIN_GRANT",
+      status: "ACTIVE",
+      progressPercent: 50,
+      completedLessonsCount: 1,
+      totalLessonsCount: 2,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  await assertSucceeds(
+    aliceDb.collection("courses").doc("rev_course").collection("reviews").doc(ALICE_UID).set({
+      courseId: "rev_course",
+      userId: ALICE_UID,
+      authorName: "Alice",
+      rating: 5,
+      comment: "Excelente didática!",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  // Bob (not enrolled) cannot review
+  await assertFails(
+    bobDb.collection("courses").doc("rev_course").collection("reviews").doc(BOB_UID).set({
+      courseId: "rev_course",
+      userId: BOB_UID,
+      authorName: "Bob",
+      rating: 1,
+      comment: "Spam",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Lesson Q&A: student asks (without answerText), admin answers
+  const qRef = aliceDb.collection("courses").doc("rev_course").collection("lesson_questions").doc("q_1");
+  await assertSucceeds(
+    qRef.set({
+      courseId: "rev_course",
+      lessonId: "lesson_1",
+      lessonTitle: "Aula 1",
+      userId: ALICE_UID,
+      authorName: "Alice",
+      questionText: "Como faço o exercício 2?",
+      resolved: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("courses").doc("rev_course").collection("lesson_questions").doc("q_1").update({
+      answerText: "Veja o minuto 4:10 do vídeo.",
+      answeredBy: "Equipe FUTURE",
+      resolved: true,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Favorites & FCM tokens: strictly owner or admin
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("favorites").doc("rev_course").set({
+      userId: ALICE_UID,
+      courseId: "rev_course",
+      createdAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("favorites").doc("rev_course").get());
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("fcm_tokens").doc("tok_1").set({
+      userId: ALICE_UID,
+      token: "fcm_valid_device_token_1234567890",
+      updatedAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("fcm_tokens").doc("tok_1").get());
+
+  // Refund requests: student creates PENDING, admin approves/updates, cross-user denied
+  await assertSucceeds(
+    aliceDb.collection("refund_requests").doc("ord_ref_1").set({
+      orderId: "ord_ref_1",
+      userId: ALICE_UID,
+      userName: "Alice",
+      totalCents: 5000,
+      reason: "Solicitação dentro dos 7 dias (CDC Art. 49).",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("refund_requests").doc("ord_ref_1").get());
+  await assertFails(
+    aliceDb.collection("refund_requests").doc("ord_ref_1").update({ status: "APPROVED", updatedAt: now })
+  );
+  await assertSucceeds(
+    adminDb.collection("refund_requests").doc("ord_ref_1").update({
+      status: "APPROVED",
+      adminNotes: "Estorno autorizado.",
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // Admin audit logs: admin only, immutable
+  await assertSucceeds(
+    adminDb.collection("admin_audit_logs").doc("aud_1").set({
+      adminEmail: ADMIN_EMAIL,
+      action: "TEST_AUDIT",
+      targetId: "ord_ref_1",
+      details: "Auditoria de teste",
+      createdAt: now,
+    })
+  );
+  await assertFails(aliceDb.collection("admin_audit_logs").get());
+  await assertFails(adminDb.collection("admin_audit_logs").doc("aud_1").update({ action: "TAMPERED" }));
+});
+

@@ -2,7 +2,8 @@
   "firestore": [
     {
       "database": "(default)",
-      "rules": "firestore.rules"
+      "rules": "firestore.rules",
+      "indexes": "firestore.indexes.json"
     }
   ],
   "functions": [
@@ -21,6 +22,57 @@
       ]
     }
   ],
+  "hosting": {
+    "public": "hosting",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "cleanUrls": true,
+    "headers": [
+      {
+        "source": "**/*.html",
+        "headers": [
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          },
+          {
+            "key": "X-Frame-Options",
+            "value": "DENY"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "strict-origin-when-cross-origin"
+          }
+        ]
+      }
+    ],
+    "rewrites": [
+      {
+        "source": "/api/validate-certificate",
+        "function": {
+          "functionId": "validateCertificatePublic",
+          "region": "southamerica-east1"
+        }
+      },
+      {
+        "source": "/api/confirm-parental-consent",
+        "function": {
+          "functionId": "confirmParentalConsent",
+          "region": "southamerica-east1"
+        }
+      },
+      {
+        "source": "/api/request-account-deletion",
+        "function": {
+          "functionId": "requestAccountDeletionPublic",
+          "region": "southamerica-east1"
+        }
+      }
+    ]
+  },
   "emulators": {
     "firestore": {
       "host": "127.0.0.1",

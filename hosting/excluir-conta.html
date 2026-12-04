@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Excluir Conta — FUTURE</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <a class="brand-title" href="/">FUTURE</a>
+        <span class="brand-sub">Exclusão de Conta &amp; Dados (LGPD / Google Play)</span>
+      </div>
+      <nav class="nav">
+        <a href="/">Início</a>
+        <a href="/certificado.html">Validar Certificado</a>
+        <a href="/privacidade.html">Privacidade e Termos</a>
+        <a class="active" href="/excluir-conta.html">Excluir Conta</a>
+      </nav>
+    </header>
+
+    <section class="card">
+      <h1>Solicitar Exclusão da Conta FUTURE</h1>
+      <p>
+        Em conformidade com as políticas do Google Play e com o Art. 18 da LGPD, você pode excluir sua conta e todos os dados pessoais
+        de duas formas:
+      </p>
+      <ol>
+        <li><strong>Diretamente no aplicativo:</strong> acesse <em>Perfil &gt; Privacidade e LGPD &gt; Excluir minha conta e dados</em> para remoção imediata em lote.</li>
+        <li><strong>Pelo formulário web abaixo:</strong> caso tenha desinstalado o aplicativo, registre sua solicitação formal pelo e-mail cadastrado.</li>
+      </ol>
+
+      <h2>Dados que são apagados</h2>
+      <p class="muted">
+        Perfil cadastral, histórico de atividades, anotações, tarefas, progresso nas aulas, frequência, notificações, chamados de suporte
+        e vínculo de autenticação Firebase Auth.
+      </p>
+
+      <h2>Solicitação de Exclusão via Web</h2>
+      <form id="delete-form">
+        <label class="muted" for="email">E-mail da conta cadastrada</label>
+        <input id="email" type="email" required placeholder="seu.email@exemplo.com" style="margin: 6px 0 14px;" />
+
+        <label class="muted" for="reason">Motivo (opcional)</label>
+        <textarea id="reason" rows="3" placeholder="Ex.: Não utilizo mais a plataforma" style="margin: 6px 0 16px;"></textarea>
+
+        <button class="btn btn-danger" type="submit">Registrar Pedido de Exclusão</button>
+      </form>
+
+      <div id="delete-result" class="result-box" hidden></div>
+    </section>
+
+    <footer class="footer">
+      <span>Prazo máximo de atendimento LGPD: até 15 dias corridos</span>
+      <span><a href="/privacidade.html" style="color: #94a3b8;">Política de Privacidade</a></span>
+    </footer>
+  </div>
+
+  <script>
+    const form = document.getElementById("delete-form");
+    const resultEl = document.getElementById("delete-result");
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = document.getElementById("email").value.trim();
+      const reason = document.getElementById("reason").value.trim();
+      resultEl.hidden = false;
+      resultEl.innerHTML = '<p class="muted">Registrando solicitação...</p>';
+      try {
+        const res = await fetch("/api/request-account-deletion", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email, reason })
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          resultEl.innerHTML = `
+            <span class="badge badge-ok">SOLICITAÇÃO REGISTRADA</span>
+            <p style="margin-top: 10px;">
+              Protocolo: <strong>${data.protocolId}</strong>.<br />
+              Nossa equipe DPO processará a remoção definitiva dos dados vinculados a este e-mail conforme a LGPD.
+            </p>
+          `;
+          form.reset();
+        } else {
+          resultEl.innerHTML = `<span class="badge badge-err">ERRO</span><p>${data.error || "Não foi possível registrar o pedido."}</p>`;
+        }
+      } catch {
+        resultEl.innerHTML = '<span class="badge badge-warn">CONEXÃO</span><p>Não foi possível conectar ao servidor neste momento. Você também pode excluir diretamente no aplicativo em Perfil &gt; Excluir conta.</p>';
+      }
+    });
+  </script>
+</body>
+</html>

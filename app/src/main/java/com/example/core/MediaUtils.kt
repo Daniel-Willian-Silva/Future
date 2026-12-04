@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.drawable.ColorDrawable
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -28,13 +29,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.mandatorySystemGestures
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
@@ -59,6 +65,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,6 +82,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +94,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -585,20 +600,78 @@ fun FutureImageViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = true
+            decorFitsSystemWindows = false
         )
     ) {
+        val dialogView = LocalView.current
+        val density = LocalDensity.current
+        val layoutDirection = LocalLayoutDirection.current
+        val activity = remember(context) { context.findActivity() }
+
+        SideEffect {
+            val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
+            if (dialogWindow != null) {
+                WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
+                dialogWindow.setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                dialogWindow.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    @Suppress("DEPRECATION")
+                    dialogWindow.statusBarColor = android.graphics.Color.TRANSPARENT
+                    @Suppress("DEPRECATION")
+                    dialogWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    dialogWindow.isNavigationBarContrastEnforced = false
+                }
+                WindowInsetsControllerCompat(dialogWindow, dialogView).apply {
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = false
+                }
+            }
+        }
+
+        val dialogSafePadding = WindowInsets.safeDrawing.asPaddingValues()
+        val gesturePadding = WindowInsets.mandatorySystemGestures.asPaddingValues()
+        val activityInsets = activity?.window?.decorView?.let { decor ->
+            ViewCompat.getRootWindowInsets(decor)?.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.mandatorySystemGestures()
+            )
+        }
+        val topInset = maxOf(
+            dialogSafePadding.calculateTopPadding(),
+            with(density) { (activityInsets?.top ?: 0).toDp() },
+            8.dp
+        )
+        val bottomInset = maxOf(
+            dialogSafePadding.calculateBottomPadding(),
+            gesturePadding.calculateBottomPadding(),
+            with(density) { (activityInsets?.bottom ?: 0).toDp() },
+            28.dp
+        ) + 28.dp
+        val startInset = maxOf(
+            dialogSafePadding.calculateStartPadding(layoutDirection),
+            with(density) { (activityInsets?.left ?: 0).toDp() }
+        )
+        val endInset = maxOf(
+            dialogSafePadding.calculateEndPadding(layoutDirection),
+            with(density) { (activityInsets?.right ?: 0).toDp() }
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.96f))
-                .systemBarsPadding()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.Black.copy(alpha = 0.86f))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(start = startInset + 14.dp, end = endInset + 14.dp, top = topInset + 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -642,6 +715,7 @@ fun FutureImageViewerDialog(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .padding(start = startInset, end = endInset)
                     .clipToBounds()
                     .pointerInput(imageUrl) {
                         detectTransformGestures { _, pan, zoom, _ ->
@@ -688,14 +762,14 @@ fun FutureImageViewerDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.Black.copy(alpha = 0.88f))
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(start = startInset + 12.dp, end = endInset + 12.dp, top = 10.dp, bottom = bottomInset),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
                     color = Color(0xFF14171F),
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    modifier = Modifier.testTag("image_viewer_bottom_bar")
                 ) {
                     Row(
                         modifier = Modifier
@@ -815,6 +889,33 @@ fun FullscreenExoVideoDialog(
                 },
                 modifier = Modifier.fillMaxSize()
             )
+
+            var currentSpeed by remember(exoPlayer) { mutableFloatStateOf(exoPlayer.playbackParameters.speed) }
+            val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+
+            Surface(
+                color = Color.Black.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .clickable {
+                        val nextIdx = (speeds.indexOfFirst { kotlin.math.abs(it - currentSpeed) < 0.05f } + 1) % speeds.size
+                        val next = speeds[nextIdx]
+                        currentSpeed = next
+                        exoPlayer.setPlaybackSpeed(next)
+                    }
+                    .testTag("video_fullscreen_speed_button")
+            ) {
+                Text(
+                    text = "${if (currentSpeed % 1f == 0f) currentSpeed.toInt().toString() else currentSpeed.toString()}x",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
 
             Row(
                 modifier = Modifier

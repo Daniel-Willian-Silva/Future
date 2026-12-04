@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.core.AppErrorLogger
 import com.example.core.ContentModeration
+import com.example.core.FutureFirebaseMessagingService
 import com.example.core.InputSecurity
 import com.example.core.OperationType
 import com.example.core.SystemErrorCategory
@@ -17,6 +18,7 @@ import com.example.domain.model.AttendanceStatus
 import com.example.domain.model.calculateCourseCertificateProgressPercent
 import com.example.domain.model.Certificate
 import com.example.domain.model.CertificateValidation
+import com.example.domain.model.Coupon
 import com.example.domain.model.Course
 import com.example.domain.model.Enrollment
 import com.example.domain.model.LessonAttendance
@@ -25,6 +27,7 @@ import com.example.domain.model.NotificationCategory
 import com.example.domain.model.Order
 import com.example.domain.model.OrderStatus
 import com.example.domain.model.PaymentMethod
+import com.example.domain.model.RefundRequest
 import com.example.domain.model.ReportStatus
 import com.example.domain.model.Subscription
 import com.example.domain.model.SubscriptionPlan
@@ -277,8 +280,9 @@ class StudentRepository(
         val uid = currentUser.uid
         val userRef = db.collection("users").document(uid)
         return try {
+            appContext?.let { runCatching { FutureFirebaseMessagingService.removeCurrentFcmToken(it) } }
             val preliminaryRefs = linkedMapOf<String, com.google.firebase.firestore.DocumentReference>()
-            for (sub in listOf("liked_posts", "study_notes", "study_tasks")) {
+            for (sub in listOf("liked_posts", "favorites", "fcm_tokens", "study_notes", "study_tasks")) {
                 runCatching {
                     userRef.collection(sub).get().await().documents.forEach { doc ->
                         preliminaryRefs[doc.reference.path] = doc.reference
@@ -1209,6 +1213,225 @@ class StudentRepository(
             appContext?.let {
                 AppErrorLogger.logError(it, SystemErrorCategory.DATABASE, "StudentRepository.submitReport", e.message ?: "Erro ao enviar denúncia")
             }
+            Result.failure(e)
+        }
+    }
+
+    fun observeFavoriteCourseIds(userId: String): Flow<Set<String>> =
+        db.collection("users").document(userId).collection("favorites")
+            .snapshots()
+            .map { snap -> snap.documents.map { it.id }.toSet() }
+
+    suspend fun toggleFavoriteCourse(courseId: String, currentlyFavorite: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Não autenticado"))
+        if (!InputSecurity.isSafeFirestoreId(courseId)) {
+            return Result.failure(IllegalArgumentException("Curso inválido."))
+        }
+        val favRef = db.collection("users").document(uid).collection("favorites").document(courseId)
+        return try {
+            if (currentlyFavorite) {
+                favRef.delete().await()
+            } else {
+                favRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "courseId" to courseId,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, favRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateLessonPlaybackPosition(
+        course: Course,
+        lessonId: String,
+        positionSeconds: Long
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Não autenticado"))
+        val safeSec = positionSeconds.coerceAtLeast(0L)
+        val userRef = db.collection("users").document(uid)
+        val progressRef = userRef.collection("lesson_progress").document("${course.id}_$lessonId")
+        return try {
+            val snap = progressRef.get().await()
+            if (!snap.exists()) {
+                progressRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "courseId" to course.id,
+                        "lessonId" to lessonId,
+                        "completed" to false,
+                        "lastPositionSeconds" to safeSec,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                progressRef.update(
+                    mapOf(
+                        "lastPositionSeconds" to safeSec,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            val enrollRef = userRef.collection("enrollments").document(course.id)
+            if (enrollRef.get().await().exists()) {
+                enrollRef.update(
+                    mapOf(
+                        "lastLessonId" to lessonId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.failure(IllegalStateException("Posição não atualizada"))
+        }
+    }
+
+    suspend fun submitCourseReview(
+        courseId: String,
+        authorName: String,
+        rating: Long,
+        comment: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Não autenticado"))
+        val cleanComment = comment.trim().take(1000)
+        if (cleanComment.isNotBlank()) {
+            val mod = ContentModeration.moderateText(cleanComment)
+            if (!mod.allowed) {
+                return Result.failure(IllegalArgumentException(mod.reason ?: "Avaliação bloqueada pela moderação."))
+            }
+        }
+        val reviewRef = db.collection("courses").document(courseId).collection("reviews").document(uid)
+        return try {
+            val existing = reviewRef.get().await()
+            val payload = mapOf(
+                "courseId" to courseId,
+                "userId" to uid,
+                "authorName" to authorName.trim().take(120).ifBlank { "Aluno FUTURE" },
+                "rating" to rating.coerceIn(1L, 5L),
+                "comment" to cleanComment,
+                "createdAt" to (existing.getTimestamp("createdAt") ?: FieldValue.serverTimestamp()),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            reviewRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, reviewRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun askLessonQuestion(
+        courseId: String,
+        lessonId: String,
+        lessonTitle: String,
+        authorName: String,
+        questionText: String
+    ): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Não autenticado"))
+        val cleanQuestion = questionText.trim().take(1200)
+        if (cleanQuestion.length < 3) {
+            return Result.failure(IllegalArgumentException("Escreva sua dúvida com pelo menos 3 caracteres."))
+        }
+        val mod = ContentModeration.moderateText(cleanQuestion)
+        if (!mod.allowed) {
+            return Result.failure(IllegalArgumentException(mod.reason ?: "Dúvida bloqueada pela moderação."))
+        }
+        val qRef = db.collection("courses").document(courseId).collection("lesson_questions").document()
+        return try {
+            qRef.set(
+                mapOf(
+                    "courseId" to courseId,
+                    "lessonId" to lessonId,
+                    "lessonTitle" to lessonTitle.take(160),
+                    "userId" to uid,
+                    "authorName" to authorName.trim().take(120).ifBlank { "Aluno FUTURE" },
+                    "questionText" to cleanQuestion,
+                    "resolved" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(qRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, qRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun validateCouponPreview(rawCode: String): Result<Coupon> {
+        val clean = rawCode.trim().uppercase()
+        if (!InputSecurity.isSafeFirestoreId(clean)) {
+            return Result.failure(IllegalArgumentException("Código de cupom inválido."))
+        }
+        return try {
+            requireUserId()
+            val snap = db.collection("coupons").document(clean).get().await()
+            val coupon = snap.toObject(Coupon::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: return Result.failure(NoSuchElementException("Cupom não encontrado."))
+            if (!coupon.isCurrentlyValid()) {
+                return Result.failure(IllegalStateException("Este cupom está inativo, expirado ou esgotado."))
+            }
+            Result.success(coupon)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun observeMyRefundRequests(userId: String): Flow<List<RefundRequest>> =
+        db.collection("refund_requests")
+            .whereEqualTo("userId", userId)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(RefundRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
+
+    suspend fun createLocalRefundRequest(order: Order, userName: String, reason: String): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Não autenticado"))
+        val cleanReason = reason.trim().take(600)
+        if (cleanReason.length < 5) {
+            return Result.failure(IllegalArgumentException("Descreva o motivo do reembolso (mínimo 5 caracteres)."))
+        }
+        if (!com.example.domain.model.isOrderEligibleFor7DayRefund(order)) {
+            return Result.failure(IllegalStateException("Apenas pedidos confirmados há até 7 dias podem solicitar estorno (CDC Art. 49)."))
+        }
+        val ref = db.collection("refund_requests").document()
+        return try {
+            ref.set(
+                mapOf(
+                    "orderId" to order.id,
+                    "userId" to uid,
+                    "userName" to userName.trim().take(120).ifBlank { "Aluno FUTURE" },
+                    "totalCents" to order.totalCents,
+                    "courseTitles" to order.courseTitles,
+                    "reason" to cleanReason,
+                    "status" to "PENDING",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, ref.path)
             Result.failure(e)
         }
     }

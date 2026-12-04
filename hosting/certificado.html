@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Validar Certificado — FUTURE</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <a class="brand-title" href="/">FUTURE</a>
+        <span class="brand-sub">Autenticidade de Certificados</span>
+      </div>
+      <nav class="nav">
+        <a href="/">Início</a>
+        <a class="active" href="/certificado.html">Validar Certificado</a>
+        <a href="/privacidade.html">Privacidade e Termos</a>
+        <a href="/excluir-conta.html">Excluir Conta</a>
+      </nav>
+    </header>
+
+    <section class="card">
+      <h1>Validação Pública de Certificado</h1>
+      <p class="muted">
+        Digite o código impresso no certificado PDF ou leia o QR Code diretamente com a câmera do celular para conferir a autenticidade.
+      </p>
+
+      <form id="validate-form" class="input-row">
+        <input
+          id="code-input"
+          type="text"
+          placeholder="Ex.: FUT-2026-AB12CD"
+          required
+          autocomplete="off"
+        />
+        <button class="btn" type="submit">Verificar Autenticidade</button>
+      </form>
+
+      <div id="result" class="result-box" hidden></div>
+    </section>
+
+    <footer class="footer">
+      <span>Validação online em tempo real via servidor seguro FUTURE</span>
+      <span>Base Legal: Lei nº 9.394/96 (Cursos Livres)</span>
+    </footer>
+  </div>
+
+  <script>
+    const form = document.getElementById("validate-form");
+    const input = document.getElementById("code-input");
+    const resultEl = document.getElementById("result");
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    async function checkCode(rawCode) {
+      const code = String(rawCode || "").trim().toUpperCase();
+      if (!code) return;
+      input.value = code;
+      resultEl.hidden = false;
+      resultEl.innerHTML = '<p class="muted">Consultando registro oficial do certificado...</p>';
+
+      try {
+        const res = await fetch(`/api/validate-certificate?code=${encodeURIComponent(code)}`);
+        const data = await res.json();
+        if (!res.ok || !data.ok || !data.certificate) {
+          resultEl.innerHTML = `
+            <span class="badge badge-err">NÃO ENCONTRADO OU INVÁLIDO</span>
+            <p style="margin-top: 12px;">${escapeHtml(data.error || "Nenhum certificado ativo foi localizado com este código.")}</p>
+          `;
+          return;
+        }
+        const cert = data.certificate;
+        const badge = cert.valid
+          ? '<span class="badge badge-ok">CERTIFICADO AUTÊNTICO</span>'
+          : '<span class="badge badge-err">CERTIFICADO REVOGADO</span>';
+        resultEl.innerHTML = `
+          ${badge}
+          <dl class="kv">
+            <dt>Código</dt><dd>${escapeHtml(cert.code)}</dd>
+            <dt>Aluno(a)</dt><dd>${escapeHtml(cert.studentDisplayName)}</dd>
+            <dt>Curso</dt><dd>${escapeHtml(cert.courseTitle)}</dd>
+            <dt>Carga Horária</dt><dd>${escapeHtml(cert.workloadLabel || (cert.workloadHours + " horas"))}</dd>
+            <dt>Emissão</dt><dd>${escapeHtml(cert.issuedAtLabel)}</dd>
+            <dt>Instituição</dt><dd>${escapeHtml(cert.institutionName || "FUTURE Educação Tecnológica")}</dd>
+          </dl>
+        `;
+      } catch (err) {
+        resultEl.innerHTML = `
+          <span class="badge badge-warn">SERVIÇO INDISPONÍVEL</span>
+          <p style="margin-top: 12px;">Não foi possível conectar ao servidor de validação neste momento. Tente novamente em instantes.</p>
+        `;
+      }
+    }
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const code = input.value.trim();
+      if (code) {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set("code", code.toUpperCase());
+        window.history.replaceState({}, "", nextUrl.toString());
+        checkCode(code);
+      }
+    });
+
+    const params = new URLSearchParams(window.location.search);
+    const initialCode = params.get("code");
+    if (initialCode) {
+      checkCode(initialCode);
+    }
+  </script>
+</body>
+</html>

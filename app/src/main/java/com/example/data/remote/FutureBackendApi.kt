@@ -10,6 +10,7 @@ data class BackendOrderCheckoutRequest(
     val courseIds: List<String>,
     val cpfCnpj: String,
     val paymentMethod: String,
+    val couponCode: String? = null,
     val cardInput: CardCheckoutInput? = null
 )
 
@@ -24,6 +25,54 @@ data class BackendSubscriptionCheckoutRequest(
 @JsonClass(generateAdapter = true)
 data class BackendPollOrderRequest(
     val orderId: String
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendValidateCouponRequest(
+    val couponCode: String,
+    val subtotalCents: Long
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendValidateCouponResponse(
+    val ok: Boolean = false,
+    val code: String? = null,
+    val discountPercent: Long = 0L,
+    val discountCents: Long = 0L,
+    val finalCents: Long = 0L,
+    val error: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendRefundRequestBody(
+    val orderId: String,
+    val reason: String
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendProcessRefundBody(
+    val requestId: String,
+    val action: String,
+    val adminNotes: String
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendGenericResponse(
+    val ok: Boolean = false,
+    val requestId: String? = null,
+    val orderId: String? = null,
+    val status: String? = null,
+    val token: String? = null,
+    val approvalUrl: String? = null,
+    val error: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendVerifyPlayBillingRequest(
+    val productId: String,
+    val purchaseToken: String,
+    val targetType: String,
+    val targetId: String
 )
 
 @JsonClass(generateAdapter = true)
@@ -66,4 +115,27 @@ interface FutureBackendApi {
     suspend fun pollOrderStatus(
         @Body request: BackendPollOrderRequest
     ): Response<BackendPollResponse>
+
+    @POST("validateCoupon")
+    suspend fun validateCoupon(
+        @Body request: BackendValidateCouponRequest
+    ): Response<BackendValidateCouponResponse>
+
+    @POST("requestOrderRefund")
+    suspend fun requestOrderRefund(
+        @Body request: BackendRefundRequestBody
+    ): Response<BackendGenericResponse>
+
+    @POST("processOrderRefund")
+    suspend fun processOrderRefund(
+        @Body request: BackendProcessRefundBody
+    ): Response<BackendGenericResponse>
+
+    @POST("requestParentalConsent")
+    suspend fun requestParentalConsent(): Response<BackendGenericResponse>
+
+    @POST("verifyPlayBillingPurchase")
+    suspend fun verifyPlayBillingPurchase(
+        @Body request: BackendVerifyPlayBillingRequest
+    ): Response<BackendGenericResponse>
 }

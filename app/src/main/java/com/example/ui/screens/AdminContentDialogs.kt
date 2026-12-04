@@ -121,6 +121,7 @@ fun CourseEditorDialog(
     var imageLoading by remember { mutableStateOf(false) }
     var imageError by remember { mutableStateOf<String?>(null) }
 
+    var playProductId by remember { mutableStateOf(initial?.playProductId.orEmpty()) }
     var includedInSub by remember { mutableStateOf(initial?.includedInSubscription ?: true) }
     var featured by remember { mutableStateOf(initial?.featured ?: false) }
     var popular by remember { mutableStateOf(initial?.popular ?: false) }
@@ -194,7 +195,8 @@ fun CourseEditorDialog(
                             popular = popular,
                             published = published,
                             coverKey = coverKey,
-                            coverImageUrl = finalImageUrl
+                            coverImageUrl = finalImageUrl,
+                            playProductId = playProductId.trim().take(120).takeIf { it.isNotBlank() }
                         )
                         onSave(course)
                     },
@@ -427,6 +429,16 @@ fun CourseEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                OutlinedTextField(
+                    value = playProductId,
+                    onValueChange = { playProductId = it.take(120) },
+                    label = { Text("ID Produto Google Play (opcional)") },
+                    placeholder = { Text("Ex: future_curso_excel", color = c.textMuted) },
+                    singleLine = true,
+                    colors = futureTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 AdminSwitchRow("Publicado para alunos", published) { published = it }
                 AdminSwitchRow("Incluído na Assinatura VIP", includedInSub) { includedInSub = it }
                 AdminSwitchRow("Destaque na Tela Inicial", featured) { featured = it }
@@ -636,6 +648,7 @@ fun SubscriptionPlanEditorDialog(
     var priceBrl by remember { mutableStateOf(formatCentsInput(initial?.priceCents ?: 4990L)) }
     var maxCourses by remember { mutableStateOf((initial?.maxCourses ?: 50L).toString()) }
     var benefitsText by remember { mutableStateOf(initial?.benefits?.joinToString("\n").orEmpty()) }
+    var playProductId by remember { mutableStateOf(initial?.playProductId.orEmpty()) }
     var active by remember { mutableStateOf(initial?.active ?: true) }
 
     AdminFullWidthModal(
@@ -664,7 +677,8 @@ fun SubscriptionPlanEditorDialog(
                                 priceCents = cents,
                                 benefits = benefits,
                                 maxCourses = (maxCourses.toLongOrNull() ?: 50L).coerceIn(1L, 500L),
-                                active = active
+                                active = active,
+                                playProductId = playProductId.trim().take(120).takeIf { it.isNotBlank() }
                             )
                         )
                     }
@@ -726,6 +740,15 @@ fun SubscriptionPlanEditorDialog(
             onValueChange = { benefitsText = it },
             label = { Text("Benefícios (1 por linha)") },
             minLines = 3,
+            colors = futureTextFieldColors(),
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = playProductId,
+            onValueChange = { playProductId = it.take(120) },
+            label = { Text("ID Assinatura Google Play (opcional)") },
+            placeholder = { Text("Ex: future_vip_mensal", color = c.textMuted) },
+            singleLine = true,
             colors = futureTextFieldColors(),
             modifier = Modifier.fillMaxWidth()
         )

@@ -18,17 +18,22 @@ import com.example.domain.model.Assessment
 import com.example.domain.model.AssessmentAttempt
 import com.example.domain.model.Certificate
 import com.example.domain.model.CertificateValidation
+import com.example.domain.model.Coupon
 import com.example.domain.model.Course
+import com.example.domain.model.CourseReview
 import com.example.domain.model.Enrollment
 import com.example.domain.model.FeedComment
 import com.example.domain.model.FeedPost
 import com.example.domain.model.LessonAttendance
 import com.example.domain.model.LessonContent
 import com.example.domain.model.LessonProgress
+import com.example.domain.model.LessonQuestion
 import com.example.domain.model.Order
 import com.example.domain.model.OrderStatus
 import com.example.domain.model.PaymentMethod
+import com.example.domain.model.PlatformConfig
 import com.example.domain.model.QuestionType
+import com.example.domain.model.RefundRequest
 import com.example.domain.model.Subscription
 import com.example.domain.model.SubscriptionPlan
 import com.example.domain.model.SupportMessage
@@ -135,6 +140,23 @@ class MainFutureViewModel(
     val userReportsState: StateFlow<UiState<List<UserReport>>> = studentRepo.observeUserReports(currentUserId)
         .asUiState("Falha ao carregar denúncias")
 
+    val platformConfig: StateFlow<PlatformConfig> = catalogRepo.observePlatformConfig()
+        .catch { err ->
+            if (err is CancellationException) throw err
+            emit(PlatformConfig())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), PlatformConfig())
+
+    val favoriteCourseIds: StateFlow<Set<String>> = studentRepo.observeFavoriteCourseIds(currentUserId)
+        .catch { err ->
+            if (err is CancellationException) throw err
+            emit(emptySet())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val refundRequestsState: StateFlow<UiState<List<RefundRequest>>> = studentRepo.observeMyRefundRequests(currentUserId)
+        .asUiState("Falha ao carregar solicitações de reembolso")
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val adminTicketsFeed: StateFlow<List<SupportTicket>> = _isAdmin
         .flatMapLatest { admin ->
@@ -161,17 +183,41 @@ class MainFutureViewModel(
     private val _selectedSubcategory = MutableStateFlow<String?>(null)
     val selectedSubcategory: StateFlow<String?> = _selectedSubcategory.asStateFlow()
 
-    // Cart
+    private val _onlyFavoritesFilter = MutableStateFlow(false)
+    val onlyFavoritesFilter: StateFlow<Boolean> = _onlyFavoritesFilter.asStateFlow()
+
+    // Cart & Coupon
     private val _cartCourseIds = MutableStateFlow<List<String>>(emptyList())
     val cartCourseIds: StateFlow<List<String>> = _cartCourseIds.asStateFlow()
+
+    private val _appliedCoupon = MutableStateFlow<Coupon?>(null)
+    val appliedCoupon: StateFlow<Coupon?> = _appliedCoupon.asStateFlow()
 
     // Checkout feedback
     private val _checkoutFeedback = MutableStateFlow(CheckoutFeedback())
     val checkoutFeedback: StateFlow<CheckoutFeedback> = _checkoutFeedback.asStateFlow()
 
-    // Active lesson & assessment states
+    // Active lesson, Q&A, course reviews & assessment states
     private val _activeLessonState = MutableStateFlow<UiState<LessonContent>>(UiState.Loading)
     val activeLessonState: StateFlow<UiState<LessonContent>> = _activeLessonState.asStateFlow()
+
+    private val _activeLessonKey = MutableStateFlow<Pair<String, String>?>(null)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeLessonQuestions: StateFlow<List<LessonQuestion>> = _activeLessonKey
+        .flatMapLatest { pair ->
+            if (pair == null) flowOf(emptyList())
+            else catalogRepo.observeLessonQuestions(pair.first, pair.second).catch { emit(emptyList()) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _activeDetailCourseId = MutableStateFlow<String?>(null)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeCourseReviews: StateFlow<List<CourseReview>> = _activeDetailCourseId
+        .flatMapLatest { cid ->
+            if (cid.isNullOrBlank()) flowOf(emptyList())
+            else catalogRepo.observeCourseReviews(cid).catch { emit(emptyList()) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     private val _activeAssessmentState = MutableStateFlow<UiState<List<Assessment>>>(UiState.Loading)
     val activeAssessmentState: StateFlow<UiState<List<Assessment>>> = _activeAssessmentState.asStateFlow()
@@ -223,6 +269,40 @@ class MainFutureViewModel(
         _selectedSubcategory.value = null
     }
     fun selectSubcategory(sub: String?) { _selectedSubcategory.value = sub }
+    fun setOnlyFavoritesFilter(enabled: Boolean) { _onlyFavoritesFilter.value = enabled }
+    fun openCourseReviews(courseId: String?) { _activeDetailCourseId.value = courseId }
+
+    fun toggleFavoriteCourse(courseId: String) {
+        viewModelScope.launch {
+            val currentlyFav = favoriteCourseIds.value.contains(courseId)
+            val res = studentRepo.toggleFavoriteCourse(courseId, currentlyFav)
+            if (res.isSuccess) {
+                _bannerMessage.value = if (currentlyFav) {
+                    "Curso removido dos favoritos."
+                } else {
+                    "Curso salvo em seus favoritos!"
+                }
+            }
+        }
+    }
+
+    fun applyCouponCode(rawCode: String) {
+        viewModelScope.launch {
+            val res = studentRepo.validateCouponPreview(rawCode)
+            res.onSuccess { coupon ->
+                _appliedCoupon.value = coupon
+                _bannerMessage.value = "Cupom ${coupon.code} aplicado!"
+            }.onFailure { err ->
+                _appliedCoupon.value = null
+                _bannerMessage.value = unwrapFirestoreMessage(err, err.localizedMessage ?: "Cupom inválido.")
+            }
+        }
+    }
+
+    fun clearAppliedCoupon() {
+        _appliedCoupon.value = null
+    }
+
     fun setRememberSession(remember: Boolean) {
         viewModelScope.launch { prefsManager.setRememberSession(remember) }
     }
@@ -330,7 +410,10 @@ class MainFutureViewModel(
 
         viewModelScope.launch {
             _checkoutFeedback.value = CheckoutFeedback(isLoading = true, paymentMethod = paymentMethod)
-            val totalCents = coursesToBuy.sumOf { it.effectivePriceCents }
+            val subtotalCents = coursesToBuy.sumOf { it.effectivePriceCents }
+            val activeCoupon = _appliedCoupon.value?.takeIf { it.isCurrentlyValid() }
+            val discountCents = activeCoupon?.calculateDiscountCents(subtotalCents) ?: 0L
+            val totalCents = (subtotalCents - discountCents).coerceAtLeast(0L)
             val titles = coursesToBuy.map { it.title }
 
             when (val gw = paymentService.createOrderCharge(
@@ -341,7 +424,8 @@ class MainFutureViewModel(
                 amountCents = totalCents,
                 description = "FUTURE Cursos: ${titles.joinToString(", ").take(140)}",
                 paymentMethod = paymentMethod,
-                cardInput = cardInput
+                cardInput = cardInput,
+                couponCode = activeCoupon?.code
             )) {
                 is PaymentGatewayResult.NeedsConfiguration -> {
                     _checkoutFeedback.value = CheckoutFeedback(
@@ -362,6 +446,8 @@ class MainFutureViewModel(
                             courseIds = coursesToBuy.map { it.id },
                             courseTitles = titles,
                             totalCents = totalCents,
+                            couponCode = activeCoupon?.code,
+                            discountCents = discountCents,
                             paymentMethod = paymentMethod.name,
                             status = OrderStatus.PENDING.name,
                             gatewayCustomerId = gw.customerId,
@@ -386,6 +472,7 @@ class MainFutureViewModel(
                         }
                     }
 
+                    _appliedCoupon.value = null
                     _cartCourseIds.value = _cartCourseIds.value - coursesToBuy.map { it.id }.toSet()
                     if (gw.confirmedImmediately) {
                         _checkoutFeedback.value = CheckoutFeedback(
@@ -522,6 +609,7 @@ class MainFutureViewModel(
     }
 
     fun loadProtectedLesson(courseId: String, lessonId: String) {
+        _activeLessonKey.value = courseId to lessonId
         viewModelScope.launch {
             _activeLessonState.value = UiState.Loading
             val res = catalogRepo.getProtectedLesson(courseId, lessonId)
@@ -529,6 +617,86 @@ class MainFutureViewModel(
                 onSuccess = { UiState.Success(it) },
                 onFailure = { UiState.Error(unwrapFirestoreMessage(it, "Conteúdo bloqueado para não matriculados.")) }
             )
+        }
+    }
+
+    fun updateLessonPlaybackPosition(course: Course, lessonId: String, positionSeconds: Long) {
+        viewModelScope.launch {
+            studentRepo.updateLessonPlaybackPosition(course, lessonId, positionSeconds)
+        }
+    }
+
+    fun submitCourseReview(courseId: String, authorName: String, rating: Long, comment: String) {
+        viewModelScope.launch {
+            val res = studentRepo.submitCourseReview(courseId, authorName, rating, comment)
+            _bannerMessage.value = if (res.isSuccess) {
+                "Obrigado! Sua avaliação foi publicada."
+            } else {
+                unwrapFirestoreMessage(res.exceptionOrNull() ?: Exception(), "Não foi possível publicar sua avaliação.")
+            }
+        }
+    }
+
+    fun askLessonQuestion(
+        courseId: String,
+        lessonId: String,
+        lessonTitle: String,
+        authorName: String,
+        questionText: String
+    ) {
+        viewModelScope.launch {
+            val res = studentRepo.askLessonQuestion(courseId, lessonId, lessonTitle, authorName, questionText)
+            _bannerMessage.value = if (res.isSuccess) {
+                "Dúvida enviada para o instrutor!"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Não foi possível enviar sua dúvida."
+            }
+        }
+    }
+
+    fun requestOrderRefund(order: Order, userName: String, reason: String) {
+        viewModelScope.launch {
+            val res = if (paymentService.isBackendConfigured()) {
+                paymentService.requestOrderRefundRemote(order.id, reason)
+            } else {
+                studentRepo.createLocalRefundRequest(order, userName, reason)
+            }
+            _bannerMessage.value = if (res.isSuccess) {
+                "Solicitação de reembolso (CDC 7 dias) enviada para análise."
+            } else {
+                unwrapFirestoreMessage(res.exceptionOrNull() ?: Exception(), "Não foi possível solicitar o reembolso.")
+            }
+        }
+    }
+
+    fun requestParentalConsentLink(onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val res = paymentService.requestParentalConsentUrl()
+            if (res.isFailure) {
+                _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Erro ao gerar link do responsável."
+            }
+            onResult(res)
+        }
+    }
+
+    fun verifyAndActivatePlayBillingPurchase(
+        productId: String,
+        purchaseToken: String,
+        targetType: String,
+        targetId: String
+    ) {
+        viewModelScope.launch {
+            val res = paymentService.verifyPlayBillingPurchase(
+                productId = productId,
+                purchaseToken = purchaseToken,
+                targetType = targetType,
+                targetId = targetId
+            )
+            _bannerMessage.value = if (res.isSuccess) {
+                "Compra Google Play confirmada e acesso liberado!"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Erro ao validar compra Google Play."
+            }
         }
     }
 
@@ -565,6 +733,26 @@ class MainFutureViewModel(
         essayText: String
     ) {
         viewModelScope.launch {
+            val existingAttempts = (attemptsState.value as? UiState.Success)?.data
+                ?.filter { it.assessmentId == assessment.id && it.courseId == course.id }
+                .orEmpty()
+            if (existingAttempts.size >= assessment.maxAttempts) {
+                _bannerMessage.value = "Você já atingiu o limite de ${assessment.maxAttempts} tentativas nesta avaliação."
+                return@launch
+            }
+            if (assessment.cooldownHours > 0L) {
+                val lastAttemptAt = existingAttempts.firstOrNull()?.createdAt?.toDate()?.time
+                if (lastAttemptAt != null) {
+                    val cooldownMs = assessment.cooldownHours * 3600L * 1000L
+                    val elapsed = System.currentTimeMillis() - lastAttemptAt
+                    if (elapsed < cooldownMs) {
+                        val remainMin = ((cooldownMs - elapsed) / 60_000L).coerceAtLeast(1L)
+                        _bannerMessage.value = "Aguarde ${remainMin} min antes de realizar uma nova tentativa."
+                        return@launch
+                    }
+                }
+            }
+
             val objQuestions = assessment.questions.filter { it.type != QuestionType.ESSAY.name }
             val hasObjQuestions = objQuestions.isNotEmpty()
             val totalObjPoints = objQuestions.sumOf { it.points }.coerceAtLeast(1L)

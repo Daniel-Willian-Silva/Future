@@ -186,7 +186,8 @@ class PaymentGatewayService {
         amountCents: Long,
         description: String,
         paymentMethod: PaymentMethod,
-        cardInput: CardCheckoutInput? = null
+        cardInput: CardCheckoutInput? = null,
+        couponCode: String? = null
     ): PaymentGatewayResult {
         val cleanCpf = cpfCnpj.filter { it.isDigit() }
         if (cleanCpf.length != 11 && cleanCpf.length != 14) {
@@ -200,6 +201,7 @@ class PaymentGatewayService {
                         courseIds = courseIds,
                         cpfCnpj = cleanCpf,
                         paymentMethod = paymentMethod.name,
+                        couponCode = couponCode?.trim()?.uppercase()?.takeIf { it.isNotBlank() },
                         cardInput = cardInput
                     )
                 )
@@ -347,6 +349,84 @@ class PaymentGatewayService {
             PaymentPollResult.Status(confirmed = confirmed, rawStatus = status, persistedByBackend = false)
         } catch (e: Exception) {
             PaymentPollResult.Error(e.localizedMessage ?: "Falha ao consultar status.")
+        }
+    }
+
+    suspend fun requestOrderRefundRemote(orderId: String, reason: String): Result<String> {
+        if (!isBackendConfigured()) {
+            return Result.failure(IllegalStateException("Backend HTTPS não configurado."))
+        }
+        return runCatching {
+            val resp = backendApi.requestOrderRefund(BackendRefundRequestBody(orderId = orderId, reason = reason))
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null || !body.ok) {
+                error(body?.error ?: parseBackendError(resp.errorBody()?.string(), resp.code()))
+            }
+            body.requestId ?: orderId
+        }
+    }
+
+    suspend fun processOrderRefundRemote(
+        requestId: String,
+        approve: Boolean,
+        adminNotes: String
+    ): Result<String> {
+        if (!isBackendConfigured()) {
+            return Result.failure(IllegalStateException("Backend HTTPS não configurado."))
+        }
+        return runCatching {
+            val resp = backendApi.processOrderRefund(
+                BackendProcessRefundBody(
+                    requestId = requestId,
+                    action = if (approve) "APPROVE" else "REJECT",
+                    adminNotes = adminNotes
+                )
+            )
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null || !body.ok) {
+                error(body?.error ?: parseBackendError(resp.errorBody()?.string(), resp.code()))
+            }
+            body.status ?: if (approve) "APPROVED" else "REJECTED"
+        }
+    }
+
+    suspend fun requestParentalConsentUrl(): Result<String> {
+        if (!isBackendConfigured()) {
+            return Result.failure(IllegalStateException("Backend HTTPS não configurado."))
+        }
+        return runCatching {
+            val resp = backendApi.requestParentalConsent()
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null || !body.ok || body.approvalUrl.isNullOrBlank()) {
+                error(body?.error ?: parseBackendError(resp.errorBody()?.string(), resp.code()))
+            }
+            body.approvalUrl
+        }
+    }
+
+    suspend fun verifyPlayBillingPurchase(
+        productId: String,
+        purchaseToken: String,
+        targetType: String,
+        targetId: String
+    ): Result<String> {
+        if (!isBackendConfigured()) {
+            return Result.failure(IllegalStateException("Configure PAYMENT_BACKEND_URL para validar compras Google Play."))
+        }
+        return runCatching {
+            val resp = backendApi.verifyPlayBillingPurchase(
+                BackendVerifyPlayBillingRequest(
+                    productId = productId,
+                    purchaseToken = purchaseToken,
+                    targetType = targetType,
+                    targetId = targetId
+                )
+            )
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null || !body.ok) {
+                error(body?.error ?: parseBackendError(resp.errorBody()?.string(), resp.code()))
+            }
+            body.orderId ?: targetId
         }
     }
 
